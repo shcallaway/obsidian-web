@@ -6,7 +6,7 @@
 import { spawn } from "node:child_process"
 import { createHash } from "node:crypto"
 import {
-  existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync,
+  cpSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync,
   statSync, symlinkSync, writeFileSync, utimesSync,
 } from "node:fs"
 import { join, relative, sep } from "node:path"
@@ -146,13 +146,18 @@ function homePage(entries) {
 }
 
 // ---- stage: copy the renderable vault so index.md can exist without touching the mirror ----
-async function stage(entries) {
+function stage(entries) {
   const content = join(WORK, "content")
   rmSync(content, { recursive: true, force: true })
   mkdirSync(content, { recursive: true })
-  const excludes = [...IGNORED].flatMap((n) => ["--exclude", `/${n}/`])
-  const r = await run("rsync", ["-a", "--delete", "--exclude", ".git/", ...excludes, `${VAULT}/`, `${content}/`])
-  if (r.code !== 0) throw new Error(`stage rsync failed: ${r.out.slice(-300)}`)
+  cpSync(VAULT, content, {
+    recursive: true,
+    preserveTimestamps: true,
+    filter: (src) => {
+      const rel = relative(VAULT, src).split(sep)
+      return !(rel[0] && (IGNORED.has(rel[0]) || rel[0] === ".git"))
+    },
+  })
   if (!existsSync(join(content, "index.md"))) {
     const home = join(content, "index.md")
     writeFileSync(home, homePage(entries))
@@ -208,7 +213,7 @@ async function build(fp, rev) {
   const partial = join(SITE, `${name}.partial`)
   rmSync(partial, { recursive: true, force: true })
   try {
-    const content = await stage(fp.entries)
+    const content = stage(fp.entries)
     const q = await run(
       "node",
       ["quartz/bootstrap-cli.mjs", "build", "-d", content, "-o", partial, "--concurrency", CONCURRENCY],
