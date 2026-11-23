@@ -1,14 +1,14 @@
 # obsidian-web
 
 Read-only web viewer for my personal Obsidian vault ("Main"), reachable only on my tailnet at
-`https://obsidian.tailf73d13.ts.net`. Private repo; design: Obsidian note `PRDs/Personal Vault Web Viewer`,
+`https://obsidian.sherwoodcallaway.com` (also `https://obsidian.tailf73d13.ts.net`). Private repo; design: Obsidian note `PRDs/Personal Vault Web Viewer`,
 ops reference: skill `self-hosted-mcp-servers` → `references/obsidian-web.md`.
 
 ```
 Obsidian Sync (E2EE) -- ob sync --continuous (mirror-remote, download only) --> /data/vault
   build loop (every 5 min, hash-gated): rsync stage -> Quartz -> Pagefind -> link check
   -> atomic symlink swap /data/site/current (last good build keeps serving on failure)
-  nginx :8080  ->  tailnet sidecar (separate Railway service)  ->  https://obsidian.tailf73d13.ts.net
+  nginx :8080  ->  tailnet sidecar (separate Railway service)  ->  https://obsidian.sherwoodcallaway.com
 ```
 
 - `Dockerfile`: Node 22, `obsidian-headless` and Pagefind pinned by `package-lock.json`, Quartz pinned to an upstream

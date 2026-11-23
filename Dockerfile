@@ -74,7 +74,7 @@ COPY s6/services.d /etc/services.d
 ENV S6_BEHAVIOUR_IF_STAGE2_FAILS=2 \
   S6_CMD_WAIT_FOR_SERVICES_MAXTIME=0 \
   XDG_CONFIG_HOME=/data/config \
-  SITE_HOST=obsidian.tailf73d13.ts.net \
+  SITE_HOST=obsidian.sherwoodcallaway.com \
   TZ=America/Los_Angeles
 
 EXPOSE 8080
