@@ -189,6 +189,11 @@ body {
   & .folder-outer {
     border-left-color: var(--lightgray);
   }
+  & .folder-icon,
+  & .folder-container svg {
+    color: var(--gray);
+    stroke: var(--gray);
+  }
 }
 
 // ---- Right rail ----
@@ -271,6 +276,9 @@ body {
       color: var(--dark);
     }
   }
+}
+body[data-slug="index"] .content-meta {
+  display: none;
 }
 .content-meta {
   font-size: 0.75rem;

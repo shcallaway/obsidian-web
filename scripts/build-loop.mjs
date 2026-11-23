@@ -137,7 +137,9 @@ function homePage(entries) {
   const base = (p) => p.replace(/\.md$/, "")
   const lines = ["---", "title: Main", "---", "", "## Folders", ""]
   for (const [name, n] of [...folders].sort((a, b) => b[1] - a[1])) {
-    lines.push(`- [${name}](${encodeURI(name)}/) ${n} notes`)
+    // Quartz folder pages live at the lowercased, hyphenated slug.
+    const slug = name.toLowerCase().replace(/\s+/g, "-")
+    lines.push(`- [${name}](${encodeURI(slug)}/) ${n} ${n === 1 ? "note" : "notes"}`)
   }
   lines.push("", "## Recently changed", "")
   // Full paths: a bare name can be ambiguous when two folders hold the same note name.
