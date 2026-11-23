@@ -6,11 +6,14 @@
 #
 # Added here: when CUSTOM_DOMAIN is set (e.g. obsidian.sherwoodcallaway.com, whose public A
 # record points at this node's 100.x tailnet IP, so only tailnet devices can reach it), a
-# `certs` loop (lego, DNS-01 via gateway-dns + MCP_GATEWAY_TOKEN) keeps a Let's Encrypt cert
+# `certs` loop (lego, DNS-01 via acme-dns) keeps a Let's Encrypt cert
 # on the state volume and Caddy terminates TLS for the custom name AND the ts.net name.
 # `tailscale serve` then passes raw TCP 443 to Caddy. Until Caddy is ready (first cert
 # issuance takes minutes) the plain ts.net https serve stays up, so the old URL never breaks.
-#   CUSTOM_DOMAIN   optional; MCP_GATEWAY_TOKEN required with it; ACME_EMAIL optional.
+#   CUSTOM_DOMAIN   optional. Needs ACMEDNS_USERNAME / ACMEDNS_PASSWORD / ACMEDNS_SUBDOMAIN /
+#                   ACMEDNS_FULLDOMAIN (an account from https://auth.acme-dns.io/register, whose
+#                   fulldomain the zone's _acme-challenge.<CUSTOM_DOMAIN> CNAME points at).
+#                   ACME_EMAIL, ACME_SERVER (e.g. the LE staging directory) optional.
 #
 # Env:
 #   TS_AUTHKEY            required on first start: an OAuth client secret
@@ -124,8 +127,8 @@ stop() {
 
 custom_on=0
 if [ -n "$CUSTOM_DOMAIN" ]; then
-  if [ -z "${MCP_GATEWAY_TOKEN:-}" ]; then
-    log "CUSTOM_DOMAIN set but MCP_GATEWAY_TOKEN is not: custom domain off"
+  if [ -z "${ACMEDNS_USERNAME:-}" ] || [ -z "${ACMEDNS_PASSWORD:-}" ] || [ -z "${ACMEDNS_SUBDOMAIN:-}" ] || [ -z "${ACMEDNS_FULLDOMAIN:-}" ]; then
+    log "CUSTOM_DOMAIN set but the ACMEDNS_* account is not: custom domain off"
   else
     custom_on=1
   fi
@@ -139,17 +142,25 @@ ts_fqdn() {
 
 crt="$LEGO_PATH/certificates/$CUSTOM_DOMAIN.crt"
 
-# Let's Encrypt cert for CUSTOM_DOMAIN. `lego run` issues it or renews it when due;
+# Let's Encrypt cert for CUSTOM_DOMAIN: `lego run` the first time, then `lego renew --days 30`;
 # checked every 12h. A changed cert restarts Caddy (the main loop starts it again).
 certs_loop() {
   mkdir -p "$LEGO_PATH"
-  export HOME="$LEGO_PATH" EXEC_PATH=/usr/local/bin/gateway-dns EXEC_PROPAGATION_TIMEOUT=900 \
-    EXEC_POLLING_INTERVAL=15 LEGO_LOG_FORMAT=text
+  # lego's acme-dns provider reads the account from this file (key = the cert's domain).
+  printf '{"%s":{"username":"%s","password":"%s","fulldomain":"%s","subdomain":"%s","server_url":"https://auth.acme-dns.io"}}' \
+    "$CUSTOM_DOMAIN" "$ACMEDNS_USERNAME" "$ACMEDNS_PASSWORD" "$ACMEDNS_FULLDOMAIN" "$ACMEDNS_SUBDOMAIN" \
+    >"$LEGO_PATH/acme-dns.json"
+  chmod 600 "$LEGO_PATH/acme-dns.json"
+  export HOME="$LEGO_PATH" ACME_DNS_API_BASE=https://auth.acme-dns.io \
+    ACME_DNS_STORAGE_PATH="$LEGO_PATH/acme-dns.json" LEGO_LOG_FORMAT=text
+  [ -z "${ACME_SERVER:-}" ] || set -- --server "$ACME_SERVER"
   while :; do
     before="$(cksum "$crt" 2>/dev/null || true)"
-    if lego run --accept-tos --email "${ACME_EMAIL:-sherwood@sazabi.ai}" \
-      --path "$LEGO_PATH" --domains "$CUSTOM_DOMAIN" --dns exec \
-      --dns.resolvers 1.1.1.1:53 --dns.resolvers 8.8.8.8:53; then
+    if [ -s "$crt" ]; then action="renew --days 30"; else action=run; fi
+    # shellcheck disable=SC2086
+    if lego --accept-tos --email "${ACME_EMAIL:-sherwood@sazabi.ai}" \
+      --path "$LEGO_PATH" --domains "$CUSTOM_DOMAIN" --dns acme-dns "$@" \
+      --dns.resolvers 1.1.1.1:53 --dns.resolvers 8.8.8.8:53 $action; then
       after="$(cksum "$crt" 2>/dev/null || true)"
       if [ "$before" != "$after" ]; then
         log "certificate for $CUSTOM_DOMAIN issued/renewed; restarting caddy"

@@ -3,7 +3,7 @@
 # `tailscale serve --tcp=443` hands raw TCP from tailnet port 443 to 127.0.0.1:8443, so
 # Caddy terminates TLS here for both names, and proxies to the web service.
 #  - {$CUSTOM_DOMAIN}: Let's Encrypt cert from the certs loop (lego, DNS-01 through
-#    mcp-gateway's porkbun ops).
+#    acme-dns, see entrypoint.sh).
 #  - {$TS_FQDN}: the original ts.net name, kept working with Tailscale's own cert.
 {
 	admin off
