@@ -1,0 +1,154 @@
+#!/usr/bin/env python3
+"""lego `exec` DNS hook: solves the ACME DNS-01 challenge through mcp-gateway.
+
+lego calls `gateway-dns present|cleanup <fqdn> <value>`. The TXT record is
+created and deleted with the gateway's porkbun operations, authenticated with
+the MCP_GATEWAY_TOKEN Hermes already has, so no Porkbun API key lives on
+Railway. Used by tailnet/entrypoint.sh (certs loop) for the custom vault domain.
+"""
+import hashlib
+import json
+import os
+import re
+import sys
+import urllib.request
+
+URL = os.environ.get("MCP_GATEWAY_URL", "https://api.gateway.mcp.sherwoodcallaway.com/mcp")
+ZONE = os.environ.get("ACME_DNS_ZONE", "sherwoodcallaway.com")
+STATE_DIR = os.environ.get("ACME_DNS_STATE", "/var/lib/tailscale/lego/pending")
+SUCCESS = re.compile(r'"status"\s*:\s*"SUCCESS"')
+
+
+class Gateway:
+    """Minimal MCP streamable-HTTP client (initialize, tools/list, tools/call)."""
+
+    def __init__(self, token):
+        self.token = token
+        self.session = None
+        self.next_id = 0
+        self.tool = None
+
+    def _post(self, payload):
+        headers = {
+            "Authorization": f"Bearer {self.token}",
+            "Content-Type": "application/json",
+            "Accept": "application/json, text/event-stream",
+        }
+        if self.session:
+            headers["Mcp-Session-Id"] = self.session
+        req = urllib.request.Request(URL, data=json.dumps(payload).encode(), headers=headers, method="POST")
+        with urllib.request.urlopen(req, timeout=90) as resp:
+            self.session = resp.headers.get("Mcp-Session-Id") or self.session
+            ctype = resp.headers.get("Content-Type", "")
+            body = resp.read().decode()
+        if "id" not in payload:
+            return None
+        messages = []
+        if "text/event-stream" in ctype:
+            for line in body.splitlines():
+                if line.startswith("data:"):
+                    try:
+                        messages.append(json.loads(line[5:].strip()))
+                    except ValueError:
+                        pass
+        elif body.strip():
+            parsed = json.loads(body)
+            messages = parsed if isinstance(parsed, list) else [parsed]
+        for msg in messages:
+            if msg.get("id") == payload["id"]:
+                if "error" in msg:
+                    raise RuntimeError(f"MCP error: {msg['error']}")
+                return msg.get("result", {})
+        raise RuntimeError(f"no MCP response to {payload.get('method')}")
+
+    def request(self, method, params):
+        self.next_id += 1
+        return self._post({"jsonrpc": "2.0", "id": self.next_id, "method": method, "params": params})
+
+    def connect(self):
+        self.request("initialize", {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": {"name": "obsidian-web-acme-dns", "version": "1"},
+        })
+        self._post({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        tools = self.request("tools/list", {}).get("tools", [])
+        names = [t["name"] for t in tools if t.get("name", "").endswith("execute")]
+        if not names:
+            raise RuntimeError("gateway has no execute tool")
+        self.tool = names[0]
+
+    def execute(self, operation_id, args):
+        result = self.request("tools/call", {
+            "name": self.tool,
+            "arguments": {"operation_id": operation_id, "input": args},
+        })
+        text = "\n".join(c.get("text", "") for c in result.get("content", []) if c.get("type") == "text")
+        if result.get("isError") or "GATEWAY ERROR" in text:
+            raise RuntimeError(f"{operation_id} failed: {text[:500]}")
+        return text
+
+
+def record_name(fqdn):
+    name = fqdn.rstrip(".").lower()
+    if not name.endswith("." + ZONE):
+        raise SystemExit(f"gateway-dns: {fqdn} is not in zone {ZONE}")
+    return name[: -len(ZONE) - 1]
+
+
+def state_file(fqdn, value):
+    return os.path.join(STATE_DIR, hashlib.sha256(f"{fqdn}|{value}".encode()).hexdigest()[:24])
+
+
+def present(gw, fqdn, value):
+    text = gw.execute("porkbun:create_dns_record", {
+        "domain": ZONE, "name": record_name(fqdn), "type": "TXT", "content": value, "ttl": 600,
+    })
+    match = re.search(r'"id"\s*:\s*"?(\d+)', text)
+    if not SUCCESS.search(text) or not match:
+        raise RuntimeError(f"create_dns_record: unexpected response: {text[:500]}")
+    os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
+    with open(state_file(fqdn, value), "w") as fh:
+        fh.write(match.group(1))
+    print(f"gateway-dns: created TXT {fqdn} (id {match.group(1)})", file=sys.stderr)
+
+
+def find_record_ids(gw, fqdn, value):
+    text = gw.execute("porkbun:list_dns_records", {"domain": ZONE})
+    start, end = text.find("{"), text.rfind("}")
+    data = json.loads(text[start : end + 1]) if start >= 0 else {}
+    name = fqdn.rstrip(".").lower()
+    return [
+        str(r["id"]) for r in data.get("records", [])
+        if r.get("type") == "TXT" and r.get("name", "").lower() == name and r.get("content") == value
+    ]
+
+
+def cleanup(gw, fqdn, value):
+    path = state_file(fqdn, value)
+    ids = []
+    if os.path.exists(path):
+        with open(path) as fh:
+            ids = [fh.read().strip()]
+    if not ids:
+        ids = find_record_ids(gw, fqdn, value)
+    for record_id in ids:
+        gw.execute("porkbun:delete_dns_record", {"domain": ZONE, "record_id": record_id})
+        print(f"gateway-dns: deleted TXT {fqdn} (id {record_id})", file=sys.stderr)
+    if os.path.exists(path):
+        os.remove(path)
+
+
+def main(argv):
+    if len(argv) != 4 or argv[1] not in ("present", "cleanup"):
+        raise SystemExit("usage: gateway-dns present|cleanup <fqdn> <value>")
+    token = os.environ.get("MCP_GATEWAY_TOKEN")
+    if not token:
+        raise SystemExit("gateway-dns: MCP_GATEWAY_TOKEN is not set")
+    gw = Gateway(token)
+    gw.connect()
+    (present if argv[1] == "present" else cleanup)(gw, argv[2], argv[3])
+
+
+if __name__ == "__main__":
+    main(sys.argv)
