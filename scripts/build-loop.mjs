@@ -1,0 +1,322 @@
+// Build loop for obsidian-web. Every INTERVAL seconds: hash the synced vault tree and, when
+// it changed, stage a copy, build the site with Quartz, index it with Pagefind, check every
+// link and swap it in with an atomic symlink rename. A failed build leaves the last good
+// site serving. Writes /data/status/status.json (what is served, how fresh, last error).
+// Design: Obsidian note PRDs/Personal Vault Web Viewer.
+import { spawn } from "node:child_process"
+import { createHash } from "node:crypto"
+import {
+  existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync,
+  statSync, symlinkSync, writeFileSync, utimesSync,
+} from "node:fs"
+import { join, relative, sep } from "node:path"
+
+const env = (k, d) => process.env[k] ?? d
+const DATA = env("DATA_DIR", "/data")
+const VAULT = env("VAULT_DIR", `${DATA}/vault`)
+const SITE = env("SITE_DIR", `${DATA}/site`)
+const WORK = env("WORK_DIR", `${DATA}/work`)
+const STATUS_DIR = env("STATUS_DIR", `${DATA}/status`)
+const STATE = env("STATE_DIR", `${DATA}/state`)
+const QUARTZ = env("QUARTZ_DIR", "/opt/quartz")
+const APP = env("APP_DIR", "/opt/obsidian-web")
+const SITE_HOST = env("SITE_HOST", "obsidian.tailf73d13.ts.net")
+const INTERVAL = Number(env("BUILD_INTERVAL_SECONDS", "300")) * 1000
+const BUILD_TIMEOUT = Number(env("BUILD_TIMEOUT_SECONDS", "900")) * 1000
+const CONCURRENCY = env("QUARTZ_CONCURRENCY", "2")
+const KEEP_BUILDS = 2
+// Folders that never render (also excluded from sync): keep in step with quartz.config.yaml.
+const IGNORED = new Set([".obsidian", ".trash", "About Me", "Scratch"])
+const PAGEFIND = env("PAGEFIND_BIN", `${APP}/node_modules/.bin/pagefind`)
+
+const nowIso = () => new Date().toISOString()
+const log = (level, event, extra = {}) =>
+  console.log(JSON.stringify({ time: nowIso(), level, service: "obsidian-web", event, ...extra }))
+
+for (const d of [SITE, WORK, STATUS_DIR, STATE]) mkdirSync(d, { recursive: true })
+
+const status = {
+  state: "starting",
+  siteHost: SITE_HOST,
+  lastCheckedAt: null,
+  lastSyncAt: null,
+  build: null,
+  links: null,
+  lastError: null,
+}
+
+function readLastSync() {
+  try {
+    const s = Number(readFileSync(join(STATE, "last-sync"), "utf8").trim())
+    return Number.isFinite(s) && s > 0 ? new Date(s * 1000).toISOString() : null
+  } catch {
+    // catch-default: no sync heartbeat yet (not signed in, or the first sync is running).
+    return null
+  }
+}
+
+function writeStatus() {
+  status.lastSyncAt = readLastSync()
+  status.now = nowIso()
+  const tmp = join(STATUS_DIR, "status.json.tmp")
+  writeFileSync(tmp, JSON.stringify(status, null, 2) + "\n")
+  renameSync(tmp, join(STATUS_DIR, "status.json"))
+}
+
+function run(cmd, args, opts = {}) {
+  return new Promise((resolve) => {
+    const child = spawn(cmd, args, { stdio: ["ignore", "pipe", "pipe"], ...opts })
+    let out = ""
+    const keep = (b) => {
+      out += b.toString()
+      if (out.length > 200_000) out = out.slice(-100_000)
+    }
+    child.stdout.on("data", keep)
+    child.stderr.on("data", keep)
+    const timer = opts.timeout
+      ? setTimeout(() => {
+          child.kill("SIGTERM")
+          setTimeout(() => child.kill("SIGKILL"), 10_000)
+        }, opts.timeout)
+      : null
+    child.on("close", (code) => {
+      if (timer) clearTimeout(timer)
+      resolve({ code, out })
+    })
+    child.on("error", (e) => resolve({ code: -1, out: String(e) }))
+  })
+}
+
+// ---- vault hash: relative path, size and mtime of every rendered file ----
+function* walk(dir, base = dir) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (IGNORED.has(entry.name) && dir === base) continue
+    const full = join(dir, entry.name)
+    if (entry.isDirectory()) yield* walk(full, base)
+    else if (entry.isFile()) yield full
+  }
+}
+
+function vaultFingerprint() {
+  const h = createHash("sha256")
+  let notes = 0
+  const entries = []
+  for (const f of walk(VAULT)) {
+    const st = statSync(f)
+    entries.push([relative(VAULT, f).split(sep).join("/"), st.size, Math.round(st.mtimeMs)])
+    if (f.endsWith(".md")) notes++
+  }
+  entries.sort((a, b) => (a[0] < b[0] ? -1 : 1))
+  for (const e of entries) h.update(e.join("\u0000") + "\n")
+  return { hash: h.digest("hex"), notes, files: entries.length, entries }
+}
+
+// The overlay itself is part of the input: a new image rebuilds the site.
+function overlayRevision() {
+  const h = createHash("sha256")
+  for (const f of ["quartz.config.yaml", "custom.scss", "quartz-overrides/Head.tsx"]) {
+    try {
+      h.update(readFileSync(join(APP, f)))
+    } catch {
+      // catch-default: a missing overlay file just changes the revision.
+    }
+  }
+  h.update(readFileSync(new URL(import.meta.url)))
+  return h.digest("hex").slice(0, 12)
+}
+
+// ---- home page: Quartz writes no root page without index.md ----
+function homePage(entries) {
+  const notes = entries.filter((e) => e[0].endsWith(".md") && !e[0].startsWith("index."))
+  const recent = [...notes].sort((a, b) => b[2] - a[2]).slice(0, 15)
+  const folders = new Map()
+  for (const [p] of notes) {
+    const top = p.includes("/") ? p.split("/")[0] : null
+    if (top) folders.set(top, (folders.get(top) ?? 0) + 1)
+  }
+  const base = (p) => p.replace(/\.md$/, "")
+  const lines = ["---", "title: Main", "---", "", "## Folders", ""]
+  for (const [name, n] of [...folders].sort((a, b) => b[1] - a[1])) {
+    lines.push(`- [${name}](${encodeURI(name)}/) ${n} notes`)
+  }
+  lines.push("", "## Recently changed", "")
+  // Full paths: a bare name can be ambiguous when two folders hold the same note name.
+  for (const [p] of recent) lines.push(`- [[${base(p)}|${base(p).split("/").pop()}]]`)
+  return lines.join("\n") + "\n"
+}
+
+// ---- stage: copy the renderable vault so index.md can exist without touching the mirror ----
+async function stage(entries) {
+  const content = join(WORK, "content")
+  rmSync(content, { recursive: true, force: true })
+  mkdirSync(content, { recursive: true })
+  const excludes = [...IGNORED].flatMap((n) => ["--exclude", `/${n}/`])
+  const r = await run("rsync", ["-a", "--delete", "--exclude", ".git/", ...excludes, `${VAULT}/`, `${content}/`])
+  if (r.code !== 0) throw new Error(`stage rsync failed: ${r.out.slice(-300)}`)
+  if (!existsSync(join(content, "index.md"))) {
+    const home = join(content, "index.md")
+    writeFileSync(home, homePage(entries))
+    const newest = Math.max(...entries.map((e) => e[2]), Date.now())
+    utimesSync(home, new Date(newest), new Date(newest))
+  }
+  return content
+}
+
+async function pagefindIndex(site) {
+  const r = await run(PAGEFIND, [
+    "--site", site,
+    "--output-path", `${site}/static/pagefind`,
+    "--root-selector", 'article[data-quartz-component="ContentPage"]',
+    "--exclude-selectors", "svg",
+    "--quiet",
+  ], { timeout: 300_000 })
+  if (r.code !== 0) throw new Error(`pagefind failed: ${r.out.slice(-300)}`)
+  const entry = JSON.parse(readFileSync(join(site, "static/pagefind/pagefind-entry.json"), "utf8"))
+  const pages = Object.values(entry.languages).reduce((n, l) => n + l.page_count, 0)
+  if (pages <= 0) throw new Error("pagefind indexed no pages")
+  return pages
+}
+
+function currentName() {
+  try {
+    return readlinkSync(join(SITE, "current"))
+  } catch {
+    // catch-default: nothing published yet.
+    return null
+  }
+}
+
+function prune() {
+  const keep = new Set([currentName(), status.build?.previous].filter(Boolean))
+  const builds = readdirSync(SITE)
+    .filter((n) => /^build-/.test(n) && !n.endsWith(".partial"))
+    .sort()
+    .reverse()
+  let kept = 0
+  for (const n of builds) {
+    if (keep.has(n) || kept < KEEP_BUILDS) {
+      kept++
+      continue
+    }
+    rmSync(join(SITE, n), { recursive: true, force: true })
+  }
+}
+
+async function build(fp, rev) {
+  const started = Date.now()
+  const name = `build-${new Date(started).toISOString().replace(/[-:]/g, "").slice(0, 15)}-${fp.hash.slice(0, 8)}`
+  const partial = join(SITE, `${name}.partial`)
+  rmSync(partial, { recursive: true, force: true })
+  try {
+    const content = await stage(fp.entries)
+    const q = await run(
+      "node",
+      ["quartz/bootstrap-cli.mjs", "build", "-d", content, "-o", partial, "--concurrency", CONCURRENCY],
+      { cwd: QUARTZ, timeout: BUILD_TIMEOUT },
+    )
+    writeFileSync(join(WORK, "build.log"), q.out)
+    if (q.code !== 0 || !existsSync(join(partial, "index.html"))) {
+      throw new Error(`quartz build failed (exit ${q.code}): ${q.out.slice(-400)}`)
+    }
+    const indexed = await pagefindIndex(partial)
+    const slim = await run("node", [`${APP}/scripts/slim-content-index.mjs`, partial])
+    if (slim.code !== 0) throw new Error(`slim index failed: ${slim.out.slice(-300)}`)
+    const report = join(STATUS_DIR, "broken-links.json")
+    const lc = await run("node", [`${APP}/scripts/link-check.mjs`, partial, report])
+    if (lc.code !== 0) throw new Error(`link check failed: ${lc.out.slice(-300)}`)
+    status.links = JSON.parse(lc.out.trim().split("\n").pop())
+    const previous = currentName()
+    renameSync(partial, join(SITE, name))
+    const tmpLink = join(SITE, "current.new")
+    rmSync(tmpLink, { force: true })
+    symlinkSync(name, tmpLink)
+    renameSync(tmpLink, join(SITE, "current"))
+    const finished = Date.now()
+    status.build = {
+      name,
+      previous,
+      hash: fp.hash,
+      overlay: rev,
+      startedAt: new Date(started).toISOString(),
+      finishedAt: new Date(finished).toISOString(),
+      seconds: Math.round((finished - started) / 1000),
+      notes: fp.notes,
+      files: fp.files,
+      pagesIndexed: indexed,
+    }
+    status.lastError = null
+    prune()
+    log("info", "published", { build: name, seconds: status.build.seconds, notes: fp.notes, ...status.links })
+    return true
+  } catch (e) {
+    rmSync(partial, { recursive: true, force: true })
+    status.lastError = { event: "build_failed", at: nowIso(), detail: String(e.message ?? e).slice(0, 600) }
+    log("error", "build_failed", { detail: status.lastError.detail })
+    return false
+  }
+}
+
+let failedHash = null
+async function tick() {
+  status.lastCheckedAt = nowIso()
+  if (!existsSync(join(STATE, "configured"))) {
+    status.state = "awaiting-setup"
+    return
+  }
+  if (!existsSync(VAULT)) {
+    status.state = "waiting-for-first-sync"
+    return
+  }
+  const fp = vaultFingerprint()
+  const rev = overlayRevision()
+  // A first sync still downloading looks like a partial vault: wait for the heartbeat.
+  if (fp.notes === 0) {
+    status.state = "waiting-for-first-sync"
+    return
+  }
+  const served = status.build
+  const unchanged = served && served.hash === fp.hash && served.overlay === rev && currentName()
+  if (unchanged) {
+    status.state = "serving"
+    return
+  }
+  if (failedHash === `${fp.hash}:${rev}`) return
+  status.state = "building"
+  writeStatus()
+  const ok = await build(fp, rev)
+  failedHash = ok ? null : `${fp.hash}:${rev}`
+  status.state = currentName() ? "serving" : "build-failed"
+}
+
+// Resume after a restart: the served build's metadata lives next to it.
+function loadServed() {
+  const cur = currentName()
+  if (!cur) return
+  try {
+    const meta = JSON.parse(readFileSync(join(STATUS_DIR, "status.json"), "utf8"))
+    if (meta.build?.name === cur) {
+      status.build = meta.build
+      status.links = meta.links
+    }
+  } catch {
+    // catch-default: no usable previous status; the next tick rebuilds once.
+  }
+}
+
+let stopping = false
+for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => { stopping = true; process.exit(0) })
+
+loadServed()
+log("info", "started", { siteHost: SITE_HOST, intervalSeconds: INTERVAL / 1000 })
+while (!stopping) {
+  try {
+    await tick()
+  } catch (e) {
+    status.lastError = { event: "tick_failed", at: nowIso(), detail: String(e.message ?? e).slice(0, 600) }
+    log("error", "tick_failed", { detail: status.lastError.detail })
+  }
+  writeStatus()
+  // Idle waits are short until the vault exists, so the first build starts promptly.
+  const wait = status.state === "awaiting-setup" || status.state === "waiting-for-first-sync" ? 15_000 : INTERVAL
+  await new Promise((r) => setTimeout(r, wait))
+}

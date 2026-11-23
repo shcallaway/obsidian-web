@@ -1,0 +1,5 @@
+#!/command/with-contenv bash
+# Volume `web-data` mounts at /data root-owned: hand it to the unprivileged service user.
+set -eu
+mkdir -p /data/vault /data/site /data/work /data/status /data/state /data/config /tmp/nginx
+chown -R node:node /data /tmp/nginx

@@ -1,0 +1,4 @@
+#!/command/with-contenv bash
+export XDG_CONFIG_HOME=/data/config
+cd /opt/obsidian-web
+exec s6-setuidgid node node scripts/build-loop.mjs
