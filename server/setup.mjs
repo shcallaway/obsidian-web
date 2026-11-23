@@ -124,8 +124,15 @@ createServer(async (req, res) => {
     if (req.method === "GET" && (url.pathname === "/setup" || url.pathname === "/setup/")) return send(res, form())
     if (req.method === "POST" && url.pathname === "/setup/login") {
       // Same-origin only: the form posts from this host.
+      // Browsers send `Origin: null` under the no-referrer policy, so trust Sec-Fetch-Site first
+      // and only parse a real origin (new URL("null") throws "Invalid URL").
+      const site = req.headers["sec-fetch-site"]
       const origin = req.headers.origin
-      if (origin && new URL(origin).host !== req.headers.host) return send(res, page("<h1>Forbidden</h1>", 403))
+      let crossOrigin = site ? site !== "same-origin" && site !== "none" : false
+      if (!site && origin && origin !== "null") {
+        try { crossOrigin = new URL(origin).host !== req.headers.host } catch { crossOrigin = true }
+      }
+      if (crossOrigin) return send(res, page("<h1>Forbidden</h1>", 403))
       if (busy) return send(res, form("A sign-in is already running. Wait a moment."))
       const p = new URLSearchParams(await readBody(req))
       const email = (p.get("email") ?? "").trim()
