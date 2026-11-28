@@ -7,7 +7,7 @@ configuration:
   prefetch: viewport
   analytics: null
   locale: en-US
-  baseUrl: obsidian.sherwoodcallaway.com
+  baseUrl: obsidian.internal.sherwoodcallaway.com
   ignorePatterns:
     - .obsidian
     - .trash
