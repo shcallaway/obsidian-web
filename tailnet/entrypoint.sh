@@ -4,8 +4,9 @@
 # proxying to UPSTREAM (normally the app's Railway private address). It supervises itself:
 # any unrecoverable state exits non-zero so Railway's restart policy restarts the container.
 #
-# Added here: when CUSTOM_DOMAIN is set (e.g. obsidian.sherwoodcallaway.com, whose public A
-# record points at this node's 100.x tailnet IP, so only tailnet devices can reach it), a
+# Added here: when CUSTOM_DOMAIN is set (the legacy obsidian.sherwoodcallaway.com, whose public A
+# record points at this node's 100.x tailnet IP; the tailnet edge reaches the node on its ts.net
+# name instead, so unset CUSTOM_DOMAIN once the old name is deleted), a
 # `certs` loop (lego, DNS-01 via acme-dns) keeps a Let's Encrypt cert
 # on the state volume and Caddy terminates TLS for the custom name AND the ts.net name.
 # `tailscale serve` then passes raw TCP 443 to Caddy. Until Caddy is ready (first cert
