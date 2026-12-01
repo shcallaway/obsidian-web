@@ -1,7 +1,7 @@
 # obsidian-web
 
 Read-only web viewer for my personal Obsidian vault ("Main"), reachable only on my tailnet at
-`https://obsidian.internal.sherwoodcallaway.com` (served by the tailnet edge, which dials `https://obsidian.tailf73d13.ts.net`; the old `https://obsidian.sherwoodcallaway.com` stays ~30 days, then its A record and the sidecar's `CUSTOM_DOMAIN` go). Private repo; design: Obsidian note `PRDs/Personal Vault Web Viewer`,
+`https://obsidian.internal.sherwoodcallaway.com` (served by the tailnet edge, which dials `https://obsidian.tailf73d13.ts.net`; the old public `obsidian` + `.sherwoodcallaway.com` name and the sidecar's custom-domain cert path were removed 2026-12-01). Private repo; design: Obsidian note `PRDs/Personal Vault Web Viewer`,
 ops reference: skill `self-hosted-mcp-servers` → `references/obsidian-web.md`.
 
 ```
