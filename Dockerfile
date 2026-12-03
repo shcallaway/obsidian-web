@@ -77,7 +77,7 @@ COPY s6/services.d /etc/services.d
 ENV S6_BEHAVIOUR_IF_STAGE2_FAILS=2 \
   S6_CMD_WAIT_FOR_SERVICES_MAXTIME=0 \
   XDG_CONFIG_HOME=/data/config \
-  TS_TAILNET_SUFFIX=tailf73d13.ts.net \
+  TS_TAILNET_SUFFIX=siamese-chromatic.ts.net \
   TZ=America/Los_Angeles
 
 EXPOSE 8080
