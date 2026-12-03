@@ -7,7 +7,9 @@ configuration:
   prefetch: viewport
   analytics: null
   locale: en-US
-  baseUrl: obsidian.internal.sherwoodcallaway.com
+  # Template: scripts/build-loop.mjs writes the real file into /opt/quartz with SITE_HOST
+  # substituted before every build (SITE_HOST defaults to obsidian.${TS_TAILNET_SUFFIX}).
+  baseUrl: __SITE_HOST__
   ignorePatterns:
     - .obsidian
     - .trash
