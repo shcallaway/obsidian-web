@@ -20,7 +20,14 @@ const STATUS_DIR = env("STATUS_DIR", `${DATA}/status`)
 const STATE = env("STATE_DIR", `${DATA}/state`)
 const QUARTZ = env("QUARTZ_DIR", "/opt/quartz")
 const APP = env("APP_DIR", "/opt/obsidian-web")
-const SITE_HOST = env("SITE_HOST", "obsidian.internal.sherwoodcallaway.com")
+// The public host derives from the tailnet suffix (no leading dot, e.g. "<tailnet>.ts.net"), so a
+// tailnet rename is an env flip. The Dockerfile defaults TS_TAILNET_SUFFIX; SITE_HOST overrides all.
+const TS_TAILNET_SUFFIX = env("TS_TAILNET_SUFFIX", "").replace(/^\./, "")
+const SITE_HOST = env("SITE_HOST", TS_TAILNET_SUFFIX ? `obsidian.${TS_TAILNET_SUFFIX}` : "")
+if (!SITE_HOST) {
+  console.error("fatal: set SITE_HOST or TS_TAILNET_SUFFIX (the Dockerfile defaults the latter)")
+  process.exit(1)
+}
 const INTERVAL = Number(env("BUILD_INTERVAL_SECONDS", "300")) * 1000
 const BUILD_TIMEOUT = Number(env("BUILD_TIMEOUT_SECONDS", "900")) * 1000
 const CONCURRENCY = env("QUARTZ_CONCURRENCY", "2")
@@ -122,7 +129,15 @@ function overlayRevision() {
     }
   }
   h.update(readFileSync(new URL(import.meta.url)))
+  h.update(SITE_HOST) // a host change (tailnet rename) rebuilds the site with the new baseUrl
   return h.digest("hex").slice(0, 12)
+}
+
+// quartz.config.yaml is a template: bake SITE_HOST into the copy Quartz reads.
+function renderQuartzConfig() {
+  const tpl = readFileSync(join(APP, "quartz.config.yaml"), "utf8")
+  if (!tpl.includes("__SITE_HOST__")) throw new Error("quartz.config.yaml lost its __SITE_HOST__ placeholder")
+  writeFileSync(join(QUARTZ, "quartz.config.yaml"), tpl.replaceAll("__SITE_HOST__", SITE_HOST))
 }
 
 // ---- home page: Quartz writes no root page without index.md ----
@@ -216,6 +231,7 @@ async function build(fp, rev) {
   rmSync(partial, { recursive: true, force: true })
   try {
     const content = stage(fp.entries)
+    renderQuartzConfig()
     const q = await run(
       "node",
       ["quartz/bootstrap-cli.mjs", "build", "-d", content, "-o", partial, "--concurrency", CONCURRENCY],

@@ -4,8 +4,13 @@
 # proxying to UPSTREAM (normally the app's Railway private address). It supervises itself:
 # any unrecoverable state exits non-zero so Railway's restart policy restarts the container.
 #
-# Serves only the node's ts.net name (obsidian.tailf73d13.ts.net) with `tailscale serve --https`;
-# the pretty name (obsidian.internal.sherwoodcallaway.com) is the tailnet edge's, not this node's.
+# Serves only the node's ts.net name, https://obsidian.<tailnet>.ts.net (the `<tailnet>.ts.net`
+# part is the TS_TAILNET_SUFFIX convention; nothing here hardcodes it) with `tailscale serve --https`.
+# The old pretty name (obsidian.internal.sherwoodcallaway.com) belonged to the tailnet edge, which is
+# retired with the `.internal` convention (exposure migration v3). The node name `obsidian` is the
+# web node; the MCP node is `obsidian-mcp` and is not touched by this repo.
+# A tailnet rename changes the MagicDNS name by itself: the node keeps its state on the volume and
+# `tailscale serve` re-issues the cert for the new name. No change needed here.
 #
 # Env:
 #   TS_AUTHKEY            required on first start: an OAuth client secret

@@ -71,10 +71,13 @@ COPY obsidian-web-headers.conf /etc/nginx/obsidian-web-headers.conf
 COPY s6/cont-init.d /etc/cont-init.d
 COPY s6/services.d /etc/services.d
 
+# The site's host is `SITE_HOST`, default `obsidian.${TS_TAILNET_SUFFIX}` (derived at runtime in
+# scripts/build-loop.mjs). TS_TAILNET_SUFFIX is the one place the tailnet name lives: the tailnet
+# rename is a one-line env flip on this service. Set SITE_HOST only to override the whole host.
 ENV S6_BEHAVIOUR_IF_STAGE2_FAILS=2 \
   S6_CMD_WAIT_FOR_SERVICES_MAXTIME=0 \
   XDG_CONFIG_HOME=/data/config \
-  SITE_HOST=obsidian.internal.sherwoodcallaway.com \
+  TS_TAILNET_SUFFIX=siamese-chromatic.ts.net \
   TZ=America/Los_Angeles
 
 EXPOSE 8080
