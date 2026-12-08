@@ -44,6 +44,8 @@
 #   TS_UP_ATTEMPTS        default 12: `tailscale up` tries (TS_UP_RETRY_SECONDS
 #                         apart, default 10) on the SAME running tailscaled and
 #                         state dir before giving up and exiting
+#   TS_NAME_LOG_SECONDS   default 300: heartbeat `name-check ok <fqdn>` log line
+#                         (the alerts gate reads it through Railway logs)
 #   TS_NAME_GRACE_SECONDS default 120: how long the node may carry a name other
 #                         than TS_HOSTNAME (e.g. obsidian-1) before exiting
 #                         non-zero, so Railway shows the deploy as crashed
@@ -74,6 +76,7 @@ TS_POLL_SECONDS="${TS_POLL_SECONDS:-5}"
 TS_TAILSCALED="${TS_TAILSCALED:-tailscaled}"
 TS_CLI="${TS_CLI:-tailscale}"
 TS_UP_ATTEMPTS="${TS_UP_ATTEMPTS:-12}"
+TS_NAME_LOG_SECONDS="${TS_NAME_LOG_SECONDS:-300}"
 TS_UP_RETRY_SECONDS="${TS_UP_RETRY_SECONDS:-10}"
 TS_NAME_GRACE_SECONDS="${TS_NAME_GRACE_SECONDS:-120}"
 TS_RELOGIN_GRACE_SECONDS="${TS_RELOGIN_GRACE_SECONDS:-60}"
@@ -199,7 +202,7 @@ done
 [ "$fresh_login" = 0 ] || log "logged in with the auth key (fresh login; this registered a new machine)"
 log "node name: $(self_fqdn)"
 if [ "$(label_of "$(self_fqdn)")" != "$want_label" ]; then
-  log "ERROR: node is named '$(label_of "$(self_fqdn)")', wanted '$want_label'. A stale machine still holds the name: delete it in the Tailscale admin console and rename this one to '$want_label'. Exiting non-zero in ${TS_NAME_GRACE_SECONDS}s unless that is done."
+  log "name-check ERROR: node is named '$(label_of "$(self_fqdn)")', wanted '$want_label'. A stale machine still holds the name: delete it in the Tailscale admin console and rename this one to '$want_label'. Exiting non-zero in ${TS_NAME_GRACE_SECONDS}s unless that is done."
 fi
 
 serve_mode=""
@@ -228,6 +231,7 @@ set_serve() {
 unhealthy_since=0
 name_bad_since=0
 last_name_log=0
+last_name_ok_log=0
 while :; do
   alive || die "tailscaled exited"
   now="$(date +%s)"
@@ -244,14 +248,20 @@ while :; do
       [ "$name_bad_since" -ne 0 ] || name_bad_since="$now"
       if [ $((now - last_name_log)) -ge 60 ]; then
         last_name_log="$now"
-        log "ERROR: node is named '$fqdn', wanted '$want_label.*': a stale machine holds the name. Delete it in the Tailscale admin console and rename this node."
+        log "name-check ERROR: node is named '$fqdn', wanted '$want_label.*': a stale machine holds the name. Delete it in the Tailscale admin console and rename this node."
       fi
       if [ $((now - name_bad_since)) -ge "$TS_NAME_GRACE_SECONDS" ]; then
         die "node name is '$(label_of "$fqdn")', not '$want_label', for ${TS_NAME_GRACE_SECONDS}s"
       fi
     else
-      [ "$name_bad_since" -eq 0 ] || log "node name is '$fqdn' again"
+      [ "$name_bad_since" -eq 0 ] || { log "name-check ok $fqdn (name is right again)"; last_name_ok_log=0; }
       name_bad_since=0
+      # Heartbeat the monitor reads through Railway logs (the host cannot reach a tag:mcp-server node):
+      # the newest `name-check` line must be `ok` and recent.
+      if [ -n "$fqdn" ] && [ $((now - last_name_ok_log)) -ge "$TS_NAME_LOG_SECONDS" ]; then
+        last_name_ok_log="$now"
+        log "name-check ok $fqdn"
+      fi
     fi
   else
     serve_mode=""
