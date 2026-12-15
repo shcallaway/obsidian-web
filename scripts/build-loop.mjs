@@ -112,7 +112,7 @@ function vaultFingerprint() {
   const entries = []
   for (const f of walk(VAULT)) {
     const st = statSync(f)
-    entries.push([relative(VAULT, f).split(sep).join("/"), st.size, Math.round(st.mtimeMs)])
+    entries.push([relative(VAULT, f).split(sep).join("/"), st.size, st.mtimeMs, st.ctimeMs])
     if (f.endsWith(".md")) notes++
   }
   entries.sort((a, b) => (a[0] < b[0] ? -1 : 1))
@@ -233,17 +233,21 @@ function prune() {
 }
 
 let quartz = null
+// Metadata changes can remove an alias, change a permalink or hide a page;
+// trust only a clean render to remove all old output in those cases.
+const frontmatter = (file) => readFileSync(file, "utf8").match(/^\uFEFF?---[ \t]*\r?\n[\s\S]*?\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/)?.[0]
 let staged = null
 let lastFull = 0
 
 async function render(fp, partial) {
-  const entries = new Map(fp.entries.map(([path, size, mtime]) => [path, `${size}:${mtime}`]))
-  const changed = staged ? [...entries.keys()].filter((path) => entries.get(path) !== staged.get(path)) : []
+  const entries = new Map(fp.entries.map(([path, size, mtime, ctime]) => [path, { signature: `${size}:${mtime}:${ctime}`, mtime }]))
+  const changed = staged ? [...entries.keys()].filter((path) => entries.get(path).signature !== staged.get(path)?.signature) : []
   // Removals/renames require a clean rebuild: some plugin outputs (e.g. aliases)
   // are not removed by stock watch mode. Full reconciliation also repairs links
   // and embeds on unchanged pages when their targets have changed.
   const removed = staged && [...staged.keys()].some((path) => !entries.has(path))
-  const warm = quartz && !removed && changed.length && changed.every((path) => path.endsWith(".md")) &&
+  const warm = quartz && !removed && changed.length && changed.every((path) => path.endsWith(".md") && (!staged.has(path) ||
+    frontmatter(join(VAULT, path)) === frontmatter(join(WORK, "content", path)))) &&
     Date.now() - lastFull < RECONCILE_INTERVAL
   let mode = "full"
   if (warm) {
@@ -256,7 +260,7 @@ async function render(fp, partial) {
         // Rename from outside the watched tree so Quartz never sees a half-written note.
         const tmp = join(WORK, "note.new")
         copyFileSync(join(VAULT, path), tmp)
-        const mtime = new Date(Number(entries.get(path).split(":")[1]))
+        const mtime = new Date(entries.get(path).mtime)
         utimesSync(tmp, mtime, mtime)
         renameSync(tmp, dest)
       }
