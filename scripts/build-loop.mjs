@@ -1,8 +1,4 @@
-// Build loop for obsidian-web. Every INTERVAL seconds: hash the synced vault tree and, when
-// it changed, stage a copy, build the site with Quartz, index it with Pagefind, check every
-// link and swap it in with an atomic symlink rename. A failed build leaves the last good
-// site serving. Writes /data/status/status.json (what is served, how fresh, last error).
-// Design: Obsidian note PRDs/Personal Vault Web Viewer.
+// Publish a validated Quartz snapshot, then refresh search and link diagnostics separately.
 import { spawn } from "node:child_process"
 import { createHash } from "node:crypto"
 import {
@@ -28,9 +24,10 @@ if (!SITE_HOST) {
   console.error("fatal: set SITE_HOST or TS_TAILNET_SUFFIX (the Dockerfile defaults the latter)")
   process.exit(1)
 }
-const INTERVAL = Number(env("BUILD_INTERVAL_SECONDS", "300")) * 1000
+const INTERVAL = Number(env("BUILD_INTERVAL_SECONDS", "10")) * 1000
 const BUILD_TIMEOUT = Number(env("BUILD_TIMEOUT_SECONDS", "900")) * 1000
 const CONCURRENCY = env("QUARTZ_CONCURRENCY", "2")
+const RETRY_INTERVAL = 60_000
 const KEEP_BUILDS = 2
 // Folders that never render (also excluded from sync): keep in step with quartz.config.yaml.
 const IGNORED = new Set([".obsidian", ".trash", "About Me", "Scratch"])
@@ -48,6 +45,7 @@ const status = {
   lastCheckedAt: null,
   lastSyncAt: null,
   build: null,
+  enrichment: null,
   links: null,
   lastError: null,
 }
@@ -184,16 +182,16 @@ function stage(entries) {
   return content
 }
 
-async function pagefindIndex(site) {
-  const r = await run(PAGEFIND, [
+async function pagefindIndex(site, output) {
+  const r = await run("nice", [PAGEFIND,
     "--site", site,
-    "--output-path", `${site}/static/pagefind`,
+    "--output-path", join(output, "pagefind"),
     "--root-selector", 'article[data-quartz-component="ContentPage"]',
     "--exclude-selectors", "svg",
     "--quiet",
   ], { timeout: 300_000 })
   if (r.code !== 0) throw new Error(`pagefind failed: ${r.out.slice(-300)}`)
-  const entry = JSON.parse(readFileSync(join(site, "static/pagefind/pagefind-entry.json"), "utf8"))
+  const entry = JSON.parse(readFileSync(join(output, "pagefind/pagefind-entry.json"), "utf8"))
   const pages = Object.values(entry.languages).reduce((n, l) => n + l.page_count, 0)
   if (pages <= 0) throw new Error("pagefind indexed no pages")
   return pages
@@ -209,7 +207,7 @@ function currentName() {
 }
 
 function prune() {
-  const keep = new Set([currentName(), status.build?.previous].filter(Boolean))
+  const keep = new Set([currentName(), status.build?.previous, enriching].filter(Boolean))
   const builds = readdirSync(SITE)
     .filter((n) => /^build-/.test(n) && !n.endsWith(".partial"))
     .sort()
@@ -241,19 +239,11 @@ async function build(fp, rev) {
     if (q.code !== 0 || !existsSync(join(partial, "index.html"))) {
       throw new Error(`quartz build failed (exit ${q.code}): ${q.out.slice(-400)}`)
     }
-    const indexed = await pagefindIndex(partial)
     const slim = await run("node", [`${APP}/scripts/slim-content-index.mjs`, partial])
     if (slim.code !== 0) throw new Error(`slim index failed: ${slim.out.slice(-300)}`)
-    const report = join(STATUS_DIR, "broken-links.json")
-    const lc = await run("node", [`${APP}/scripts/link-check.mjs`, partial, report])
-    if (lc.code !== 0) throw new Error(`link check failed: ${lc.out.slice(-300)}`)
-    status.links = JSON.parse(lc.out.trim().split("\n").pop())
     const previous = currentName()
     renameSync(partial, join(SITE, name))
-    const tmpLink = join(SITE, "current.new")
-    rmSync(tmpLink, { force: true })
-    symlinkSync(name, tmpLink)
-    renameSync(tmpLink, join(SITE, "current"))
+    swapLink(SITE, "current", name)
     const finished = Date.now()
     status.build = {
       name,
@@ -265,11 +255,10 @@ async function build(fp, rev) {
       seconds: Math.round((finished - started) / 1000),
       notes: fp.notes,
       files: fp.files,
-      pagesIndexed: indexed,
+      mode: "full",
     }
     status.lastError = null
-    prune()
-    log("info", "published", { build: name, seconds: status.build.seconds, notes: fp.notes, ...status.links })
+    log("info", "published", { build: name, seconds: status.build.seconds, notes: fp.notes })
     return true
   } catch (e) {
     rmSync(partial, { recursive: true, force: true })
@@ -279,7 +268,52 @@ async function build(fp, rev) {
   }
 }
 
+function swapLink(dir, link, target) {
+  const tmp = join(dir, `${link}.new`)
+  rmSync(tmp, { force: true })
+  symlinkSync(target, tmp)
+  renameSync(tmp, join(dir, link))
+}
+
+let enriching = null
+let attemptedEnrichment = null
+function refreshEnrichment() {
+  const name = status.build?.name
+  if (!name || enriching || name === attemptedEnrichment || name === status.enrichment?.build) return
+  attemptedEnrichment = enriching = name
+  const site = join(SITE, name)
+  const output = join(STATUS_DIR, `index-${name}`)
+  // A single low-priority job reads an immutable snapshot. If a newer build arrives,
+  // it publishes immediately and the next job picks up the latest snapshot.
+  void (async () => {
+    try {
+      rmSync(output, { recursive: true, force: true })
+      mkdirSync(output)
+      const pagesIndexed = await pagefindIndex(site, output)
+      const lc = await run("nice", ["node", `${APP}/scripts/link-check.mjs`, site, join(output, "broken-links.json")], { timeout: BUILD_TIMEOUT })
+      if (lc.code !== 0) throw new Error(`link check failed: ${lc.out.slice(-300)}`)
+      const links = JSON.parse(lc.out.trim().split("\n").pop())
+      const previous = existsSync(join(STATUS_DIR, "enriched")) ? readlinkSync(join(STATUS_DIR, "enriched")) : null
+      swapLink(STATUS_DIR, "enriched", `index-${name}`)
+      status.links = links
+      status.enrichment = { build: name, finishedAt: nowIso(), pagesIndexed }
+      for (const entry of readdirSync(STATUS_DIR)) {
+        if (entry.startsWith("index-build-") && entry !== `index-${name}` && entry !== previous) {
+          rmSync(join(STATUS_DIR, entry), { recursive: true, force: true })
+        }
+      }
+      log("info", "enriched", { build: name, pagesIndexed, ...links })
+    } catch (e) {
+      log("error", "enrichment_failed", { build: name, detail: String(e.message ?? e).slice(0, 600) })
+    } finally {
+      enriching = null
+      writeStatus()
+    }
+  })()
+}
+
 let failedHash = null
+let retryAt = 0
 async function tick() {
   status.lastCheckedAt = nowIso()
   if (!existsSync(join(STATE, "configured"))) {
@@ -287,6 +321,10 @@ async function tick() {
     return
   }
   if (!existsSync(VAULT)) {
+    status.state = "waiting-for-first-sync"
+    return
+  }
+  if (!readLastSync()) {
     status.state = "waiting-for-first-sync"
     return
   }
@@ -303,12 +341,14 @@ async function tick() {
     status.state = "serving"
     return
   }
-  if (failedHash === `${fp.hash}:${rev}`) return
+  if (failedHash === `${fp.hash}:${rev}` && Date.now() < retryAt) return
   status.state = "building"
   writeStatus()
   const ok = await build(fp, rev)
   failedHash = ok ? null : `${fp.hash}:${rev}`
-  status.state = currentName() ? "serving" : "build-failed"
+  retryAt = Date.now() + RETRY_INTERVAL
+  status.state = ok ? "serving" : "build-failed"
+  if (ok) prune()
 }
 
 // Resume after a restart: the served build's metadata lives next to it.
@@ -320,6 +360,7 @@ function loadServed() {
     if (meta.build?.name === cur) {
       status.build = meta.build
       status.links = meta.links
+      status.enrichment = meta.enrichment ?? null
     }
   } catch {
     // catch-default: no usable previous status; the next tick rebuilds once.
@@ -339,6 +380,7 @@ while (!stopping) {
     log("error", "tick_failed", { detail: status.lastError.detail })
   }
   writeStatus()
+  refreshEnrichment()
   // Idle waits are short until the vault exists, so the first build starts promptly.
   const wait = status.state === "awaiting-setup" || status.state === "waiting-for-first-sync" ? 15_000 : INTERVAL
   await new Promise((r) => setTimeout(r, wait))
