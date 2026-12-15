@@ -66,6 +66,7 @@ COPY --chown=node:node scripts /opt/obsidian-web/scripts
 COPY --chown=node:node server /opt/obsidian-web/server
 COPY quartz.config.yaml custom.scss /opt/obsidian-web/
 COPY quartz-overrides /opt/obsidian-web/quartz-overrides
+COPY web /opt/obsidian-web/web
 COPY nginx.conf /etc/nginx/nginx.conf
 COPY obsidian-web-headers.conf /etc/nginx/obsidian-web-headers.conf
 COPY s6/cont-init.d /etc/cont-init.d
