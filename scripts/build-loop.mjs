@@ -1,15 +1,13 @@
-// Build loop for obsidian-web. Every INTERVAL seconds: hash the synced vault tree and, when
-// it changed, stage a copy, build the site with Quartz, index it with Pagefind, check every
-// link and swap it in with an atomic symlink rename. A failed build leaves the last good
-// site serving. Writes /data/status/status.json (what is served, how fresh, last error).
-// Design: Obsidian note PRDs/Personal Vault Web Viewer.
+// Publish a validated Quartz snapshot, then refresh search and link diagnostics separately.
 import { spawn } from "node:child_process"
 import { createHash } from "node:crypto"
 import {
-  cpSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync,
+  appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync,
   statSync, symlinkSync, writeFileSync, utimesSync,
 } from "node:fs"
-import { join, relative, sep } from "node:path"
+import { dirname, join, relative, sep } from "node:path"
+
+import { startQuartz } from "./quartz-watch.mjs"
 
 const env = (k, d) => process.env[k] ?? d
 const DATA = env("DATA_DIR", "/data")
@@ -28,12 +26,15 @@ if (!SITE_HOST) {
   console.error("fatal: set SITE_HOST or TS_TAILNET_SUFFIX (the Dockerfile defaults the latter)")
   process.exit(1)
 }
-const INTERVAL = Number(env("BUILD_INTERVAL_SECONDS", "300")) * 1000
+const INTERVAL = Number(env("BUILD_INTERVAL_SECONDS", "10")) * 1000
 const BUILD_TIMEOUT = Number(env("BUILD_TIMEOUT_SECONDS", "900")) * 1000
 const CONCURRENCY = env("QUARTZ_CONCURRENCY", "2")
+const RETRY_INTERVAL = 60_000
+const WARM_TIMEOUT = 60_000
+const RECONCILE_INTERVAL = 24 * 60 * 60_000
 const KEEP_BUILDS = 2
 // Folders that never render (also excluded from sync): keep in step with quartz.config.yaml.
-const IGNORED = new Set([".obsidian", ".trash", "About Me", "Scratch"])
+const IGNORED = new Set([".obsidian", ".trash", ".git", "About Me", "Scratch"])
 const PAGEFIND = env("PAGEFIND_BIN", `${APP}/node_modules/.bin/pagefind`)
 
 const nowIso = () => new Date().toISOString()
@@ -48,6 +49,7 @@ const status = {
   lastCheckedAt: null,
   lastSyncAt: null,
   build: null,
+  enrichment: null,
   links: null,
   lastError: null,
 }
@@ -110,7 +112,7 @@ function vaultFingerprint() {
   const entries = []
   for (const f of walk(VAULT)) {
     const st = statSync(f)
-    entries.push([relative(VAULT, f).split(sep).join("/"), st.size, Math.round(st.mtimeMs)])
+    entries.push([relative(VAULT, f).split(sep).join("/"), st.size, st.mtimeMs, st.ctimeMs])
     if (f.endsWith(".md")) notes++
   }
   entries.sort((a, b) => (a[0] < b[0] ? -1 : 1))
@@ -128,7 +130,9 @@ function overlayRevision() {
       // catch-default: a missing overlay file just changes the revision.
     }
   }
-  h.update(readFileSync(new URL(import.meta.url)))
+  for (const script of ["build-loop.mjs", "quartz-watch.mjs", "slim-content-index.mjs"]) {
+    h.update(readFileSync(new URL(script, import.meta.url)))
+  }
   h.update(SITE_HOST) // a host change (tailnet rename) rebuilds the site with the new baseUrl
   return h.digest("hex").slice(0, 12)
 }
@@ -172,28 +176,32 @@ function stage(entries) {
     preserveTimestamps: true,
     filter: (src) => {
       const rel = relative(VAULT, src).split(sep)
-      return !(rel[0] && (IGNORED.has(rel[0]) || rel[0] === ".git"))
+      return !(rel[0] && IGNORED.has(rel[0]))
     },
   })
-  if (!existsSync(join(content, "index.md"))) {
+  writeHome(content, entries)
+  return content
+}
+
+function writeHome(content, entries) {
+  if (!existsSync(join(VAULT, "index.md"))) {
     const home = join(content, "index.md")
     writeFileSync(home, homePage(entries))
     const newest = Math.max(...entries.map((e) => e[2]), Date.now())
     utimesSync(home, new Date(newest), new Date(newest))
   }
-  return content
 }
 
-async function pagefindIndex(site) {
-  const r = await run(PAGEFIND, [
+async function pagefindIndex(site, output) {
+  const r = await run("nice", [PAGEFIND,
     "--site", site,
-    "--output-path", `${site}/static/pagefind`,
+    "--output-path", join(output, "static/pagefind"),
     "--root-selector", 'article[data-quartz-component="ContentPage"]',
     "--exclude-selectors", "svg",
     "--quiet",
   ], { timeout: 300_000 })
   if (r.code !== 0) throw new Error(`pagefind failed: ${r.out.slice(-300)}`)
-  const entry = JSON.parse(readFileSync(join(site, "static/pagefind/pagefind-entry.json"), "utf8"))
+  const entry = JSON.parse(readFileSync(join(output, "static/pagefind/pagefind-entry.json"), "utf8"))
   const pages = Object.values(entry.languages).reduce((n, l) => n + l.page_count, 0)
   if (pages <= 0) throw new Error("pagefind indexed no pages")
   return pages
@@ -209,7 +217,7 @@ function currentName() {
 }
 
 function prune() {
-  const keep = new Set([currentName(), status.build?.previous].filter(Boolean))
+  const keep = new Set([currentName(), status.build?.previous, enriching].filter(Boolean))
   const builds = readdirSync(SITE)
     .filter((n) => /^build-/.test(n) && !n.endsWith(".partial"))
     .sort()
@@ -224,36 +232,95 @@ function prune() {
   }
 }
 
+let quartz = null
+// Metadata changes can remove an alias, change a permalink or hide a page;
+// trust only a clean render to remove all old output in those cases.
+const frontmatter = (file) => readFileSync(file, "utf8").match(/^\uFEFF?---[ \t]*\r?\n[\s\S]*?\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/)?.[0]
+let staged = null
+let lastFull = 0
+
+async function render(fp, partial) {
+  const entries = new Map(fp.entries.map(([path, size, mtime, ctime]) => [path, { signature: `${size}:${mtime}:${ctime}`, mtime }]))
+  const changed = staged ? [...entries.keys()].filter((path) => entries.get(path).signature !== staged.get(path)?.signature) : []
+  // Removals/renames require a clean rebuild: some plugin outputs (e.g. aliases)
+  // are not removed by stock watch mode. Full reconciliation also repairs links
+  // and embeds on unchanged pages when their targets have changed.
+  const removed = staged && [...staged.keys()].some((path) => !entries.has(path))
+  const warm = quartz && !removed && changed.length && changed.every((path) => path.endsWith(".md") && (!staged.has(path) ||
+    frontmatter(join(VAULT, path)) === frontmatter(join(WORK, "content", path)))) &&
+    Date.now() - lastFull < RECONCILE_INTERVAL
+  let mode = "full"
+  if (warm) {
+    try {
+      const generation = quartz.generation()
+      const since = Date.now()
+      for (const path of changed) {
+        const dest = join(WORK, "content", path)
+        mkdirSync(dirname(dest), { recursive: true })
+        // Rename from outside the watched tree so Quartz never sees a half-written note.
+        const tmp = join(WORK, "note.new")
+        copyFileSync(join(VAULT, path), tmp)
+        const mtime = new Date(entries.get(path).mtime)
+        utimesSync(tmp, mtime, mtime)
+        renameSync(tmp, dest)
+      }
+      writeHome(join(WORK, "content"), fp.entries)
+      let validated = -1
+      await quartz.settle(generation, WARM_TIMEOUT, () => {
+        const complete = quartz.generation()
+        if (complete === validated) return false
+        validated = complete
+        const index = JSON.parse(readFileSync(join(quartz.output, "static/contentIndex.json"), "utf8"))
+        const byPath = new Map(Object.entries(index).map(([slug, note]) => [note.filePath, slug]))
+        return changed.every((path) => {
+          const slug = byPath.get(path)
+          if (!slug) return false
+          const html = join(quartz.output, `${slug}.html`)
+          return existsSync(html) && statSync(html).mtimeMs >= since - 1
+        })
+      })
+      mode = "incremental"
+    } catch (e) {
+      log("warn", "incremental_fallback", { detail: String(e.message ?? e) })
+    }
+  }
+  if (mode === "full") {
+    if (quartz) await quartz.close()
+    quartz = null
+    const content = stage(fp.entries)
+    const output = join(WORK, "quartz-output")
+    renderQuartzConfig()
+    const buildLog = join(WORK, "build.log")
+    writeFileSync(buildLog, "")
+    quartz = startQuartz({ cwd: QUARTZ, content, output, concurrency: CONCURRENCY,
+      log: (line) => appendFileSync(buildLog, `${line}\n`) })
+    await quartz.settle(null, BUILD_TIMEOUT)
+    lastFull = Date.now()
+  }
+  // Never hard-link to the mutable renderer output. rsync may hard-link only
+  // against the previous *published* snapshot to avoid copying unchanged assets.
+  const previous = currentName()
+  const copy = await run("rsync", ["-a", "--modify-window=-1",
+    ...(previous ? [`--link-dest=${join(SITE, previous)}`] : []),
+    `${quartz.output}/`, `${partial}/`], { timeout: BUILD_TIMEOUT })
+  if (copy.code !== 0) throw new Error(`snapshot failed: ${copy.out.slice(-300)}`)
+  staged = entries
+  return mode
+}
+
 async function build(fp, rev) {
   const started = Date.now()
   const name = `build-${new Date(started).toISOString().replace(/[-:]/g, "").slice(0, 15)}-${fp.hash.slice(0, 8)}`
   const partial = join(SITE, `${name}.partial`)
   rmSync(partial, { recursive: true, force: true })
   try {
-    const content = stage(fp.entries)
-    renderQuartzConfig()
-    const q = await run(
-      "node",
-      ["quartz/bootstrap-cli.mjs", "build", "-d", content, "-o", partial, "--concurrency", CONCURRENCY],
-      { cwd: QUARTZ, timeout: BUILD_TIMEOUT },
-    )
-    writeFileSync(join(WORK, "build.log"), q.out)
-    if (q.code !== 0 || !existsSync(join(partial, "index.html"))) {
-      throw new Error(`quartz build failed (exit ${q.code}): ${q.out.slice(-400)}`)
-    }
-    const indexed = await pagefindIndex(partial)
+    const mode = await render(fp, partial)
+    if (!existsSync(join(partial, "index.html"))) throw new Error("Quartz did not render a home page")
     const slim = await run("node", [`${APP}/scripts/slim-content-index.mjs`, partial])
     if (slim.code !== 0) throw new Error(`slim index failed: ${slim.out.slice(-300)}`)
-    const report = join(STATUS_DIR, "broken-links.json")
-    const lc = await run("node", [`${APP}/scripts/link-check.mjs`, partial, report])
-    if (lc.code !== 0) throw new Error(`link check failed: ${lc.out.slice(-300)}`)
-    status.links = JSON.parse(lc.out.trim().split("\n").pop())
     const previous = currentName()
     renameSync(partial, join(SITE, name))
-    const tmpLink = join(SITE, "current.new")
-    rmSync(tmpLink, { force: true })
-    symlinkSync(name, tmpLink)
-    renameSync(tmpLink, join(SITE, "current"))
+    swapLink(SITE, "current", name)
     const finished = Date.now()
     status.build = {
       name,
@@ -265,13 +332,15 @@ async function build(fp, rev) {
       seconds: Math.round((finished - started) / 1000),
       notes: fp.notes,
       files: fp.files,
-      pagesIndexed: indexed,
+      mode,
     }
     status.lastError = null
-    prune()
-    log("info", "published", { build: name, seconds: status.build.seconds, notes: fp.notes, ...status.links })
+    log("info", "published", { build: name, seconds: status.build.seconds, notes: fp.notes, mode })
     return true
   } catch (e) {
+    if (quartz) await quartz.close()
+    quartz = null
+    staged = null
     rmSync(partial, { recursive: true, force: true })
     status.lastError = { event: "build_failed", at: nowIso(), detail: String(e.message ?? e).slice(0, 600) }
     log("error", "build_failed", { detail: status.lastError.detail })
@@ -279,7 +348,59 @@ async function build(fp, rev) {
   }
 }
 
+function swapLink(dir, link, target) {
+  const tmp = join(dir, `${link}.new`)
+  rmSync(tmp, { force: true })
+  symlinkSync(target, tmp)
+  renameSync(tmp, join(dir, link))
+}
+
+let enriching = null
+let attemptedEnrichment = null
+let enrichmentRetryAt = 0
+function refreshEnrichment() {
+  const name = status.build?.name
+  if (!name || enriching || name === status.enrichment?.build) return
+  if (name === attemptedEnrichment && Date.now() < enrichmentRetryAt) return
+  attemptedEnrichment = enriching = name
+  const site = join(SITE, name)
+  const output = join(STATUS_DIR, `index-${name}`)
+  // A single low-priority job reads an immutable snapshot. If a newer build arrives,
+  // it publishes immediately and the next job picks up the latest snapshot.
+  void (async () => {
+    try {
+      rmSync(output, { recursive: true, force: true })
+      mkdirSync(output)
+      const pagesIndexed = await pagefindIndex(site, output)
+      const lc = await run("nice", ["node", `${APP}/scripts/link-check.mjs`, site, join(output, "broken-links.json")], { timeout: BUILD_TIMEOUT })
+      if (lc.code !== 0) throw new Error(`link check failed: ${lc.out.slice(-300)}`)
+      const links = JSON.parse(lc.out.trim().split("\n").pop())
+      const previous = existsSync(join(STATUS_DIR, "enriched")) ? readlinkSync(join(STATUS_DIR, "enriched")) : null
+      swapLink(STATUS_DIR, "enriched", `index-${name}`)
+      status.links = links
+      status.enrichment = { build: name, finishedAt: nowIso(), pagesIndexed }
+      for (const entry of readdirSync(STATUS_DIR)) {
+        if (entry.startsWith("index-build-") && entry !== `index-${name}` && entry !== previous) {
+          rmSync(join(STATUS_DIR, entry), { recursive: true, force: true })
+        }
+      }
+      log("info", "enriched", { build: name, pagesIndexed, ...links })
+    } catch (e) {
+      log("error", "enrichment_failed", { build: name, detail: String(e.message ?? e).slice(0, 600) })
+    } finally {
+      enrichmentRetryAt = Date.now() + RETRY_INTERVAL
+      enriching = null
+      try {
+        writeStatus()
+      } catch (e) {
+        log("error", "status_write_failed", { detail: String(e.message ?? e) })
+      }
+    }
+  })()
+}
+
 let failedHash = null
+let retryAt = 0
 async function tick() {
   status.lastCheckedAt = nowIso()
   if (!existsSync(join(STATE, "configured"))) {
@@ -287,6 +408,10 @@ async function tick() {
     return
   }
   if (!existsSync(VAULT)) {
+    status.state = "waiting-for-first-sync"
+    return
+  }
+  if (!readLastSync()) {
     status.state = "waiting-for-first-sync"
     return
   }
@@ -299,16 +424,19 @@ async function tick() {
   }
   const served = status.build
   const unchanged = served && served.hash === fp.hash && served.overlay === rev && currentName()
-  if (unchanged) {
+  const reconcile = served?.mode === "incremental" && Date.now() - lastFull >= RECONCILE_INTERVAL
+  if (unchanged && !reconcile) {
     status.state = "serving"
     return
   }
-  if (failedHash === `${fp.hash}:${rev}`) return
+  if (failedHash === `${fp.hash}:${rev}` && Date.now() < retryAt) return
   status.state = "building"
   writeStatus()
   const ok = await build(fp, rev)
   failedHash = ok ? null : `${fp.hash}:${rev}`
-  status.state = currentName() ? "serving" : "build-failed"
+  retryAt = Date.now() + RETRY_INTERVAL
+  status.state = ok ? "serving" : "build-failed"
+  if (ok) prune()
 }
 
 // Resume after a restart: the served build's metadata lives next to it.
@@ -320,6 +448,7 @@ function loadServed() {
     if (meta.build?.name === cur) {
       status.build = meta.build
       status.links = meta.links
+      status.enrichment = meta.enrichment ?? null
     }
   } catch {
     // catch-default: no usable previous status; the next tick rebuilds once.
@@ -327,7 +456,11 @@ function loadServed() {
 }
 
 let stopping = false
-for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => { stopping = true; process.exit(0) })
+for (const sig of ["SIGTERM", "SIGINT"]) process.once(sig, async () => {
+  stopping = true
+  if (quartz) await quartz.close()
+  process.exit(0)
+})
 
 loadServed()
 log("info", "started", { siteHost: SITE_HOST, intervalSeconds: INTERVAL / 1000 })
@@ -339,6 +472,7 @@ while (!stopping) {
     log("error", "tick_failed", { detail: status.lastError.detail })
   }
   writeStatus()
+  refreshEnrichment()
   // Idle waits are short until the vault exists, so the first build starts promptly.
   const wait = status.state === "awaiting-setup" || status.state === "waiting-for-first-sync" ? 15_000 : INTERVAL
   await new Promise((r) => setTimeout(r, wait))

@@ -32,7 +32,7 @@ ARG S6_NOARCH_SHA256=42e038a9a00fc0fef70bf0bc42f625a9c14f8ecdfe77d4ad93281edf717
 ARG S6_X86_64_SHA256=8bcbc2cada58426f976b159dcc4e06cbb1454d5f39252b3bb0c778ccf71c9435
 
 RUN apt-get update && \
-  apt-get install --yes --no-install-recommends ca-certificates curl xz-utils nginx-light procps && \
+  apt-get install --yes --no-install-recommends ca-certificates curl xz-utils nginx-light procps rsync && \
   rm -rf /var/lib/apt/lists/* && \
   cd /tmp && \
   curl -fsSLO "https://github.com/just-containers/s6-overlay/releases/download/v${S6_OVERLAY_VERSION}/s6-overlay-noarch.tar.xz" && \
@@ -66,6 +66,7 @@ COPY --chown=node:node scripts /opt/obsidian-web/scripts
 COPY --chown=node:node server /opt/obsidian-web/server
 COPY quartz.config.yaml custom.scss /opt/obsidian-web/
 COPY quartz-overrides /opt/obsidian-web/quartz-overrides
+COPY web /opt/obsidian-web/web
 COPY nginx.conf /etc/nginx/nginx.conf
 COPY obsidian-web-headers.conf /etc/nginx/obsidian-web-headers.conf
 COPY s6/cont-init.d /etc/cont-init.d
