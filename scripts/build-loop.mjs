@@ -30,7 +30,7 @@ const CONCURRENCY = env("QUARTZ_CONCURRENCY", "2")
 const RETRY_INTERVAL = 60_000
 const KEEP_BUILDS = 2
 // Folders that never render (also excluded from sync): keep in step with quartz.config.yaml.
-const IGNORED = new Set([".obsidian", ".trash", "About Me", "Scratch"])
+const IGNORED = new Set([".obsidian", ".trash", ".git", "About Me", "Scratch"])
 const PAGEFIND = env("PAGEFIND_BIN", `${APP}/node_modules/.bin/pagefind`)
 
 const nowIso = () => new Date().toISOString()
@@ -170,7 +170,7 @@ function stage(entries) {
     preserveTimestamps: true,
     filter: (src) => {
       const rel = relative(VAULT, src).split(sep)
-      return !(rel[0] && (IGNORED.has(rel[0]) || rel[0] === ".git"))
+      return !(rel[0] && IGNORED.has(rel[0]))
     },
   })
   if (!existsSync(join(content, "index.md"))) {
@@ -185,13 +185,13 @@ function stage(entries) {
 async function pagefindIndex(site, output) {
   const r = await run("nice", [PAGEFIND,
     "--site", site,
-    "--output-path", join(output, "pagefind"),
+    "--output-path", join(output, "static/pagefind"),
     "--root-selector", 'article[data-quartz-component="ContentPage"]',
     "--exclude-selectors", "svg",
     "--quiet",
   ], { timeout: 300_000 })
   if (r.code !== 0) throw new Error(`pagefind failed: ${r.out.slice(-300)}`)
-  const entry = JSON.parse(readFileSync(join(output, "pagefind/pagefind-entry.json"), "utf8"))
+  const entry = JSON.parse(readFileSync(join(output, "static/pagefind/pagefind-entry.json"), "utf8"))
   const pages = Object.values(entry.languages).reduce((n, l) => n + l.page_count, 0)
   if (pages <= 0) throw new Error("pagefind indexed no pages")
   return pages
@@ -277,9 +277,11 @@ function swapLink(dir, link, target) {
 
 let enriching = null
 let attemptedEnrichment = null
+let enrichmentRetryAt = 0
 function refreshEnrichment() {
   const name = status.build?.name
-  if (!name || enriching || name === attemptedEnrichment || name === status.enrichment?.build) return
+  if (!name || enriching || name === status.enrichment?.build) return
+  if (name === attemptedEnrichment && Date.now() < enrichmentRetryAt) return
   attemptedEnrichment = enriching = name
   const site = join(SITE, name)
   const output = join(STATUS_DIR, `index-${name}`)
@@ -306,8 +308,13 @@ function refreshEnrichment() {
     } catch (e) {
       log("error", "enrichment_failed", { build: name, detail: String(e.message ?? e).slice(0, 600) })
     } finally {
+      enrichmentRetryAt = Date.now() + RETRY_INTERVAL
       enriching = null
-      writeStatus()
+      try {
+        writeStatus()
+      } catch (e) {
+        log("error", "status_write_failed", { detail: String(e.message ?? e) })
+      }
     }
   })()
 }

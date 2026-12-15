@@ -19,7 +19,7 @@ ob sync-config --path "$VAULT_DIR" --mode mirror-remote \
 ob sync --continuous --path "$VAULT_DIR" 2>&1 | while IFS= read -r line; do
   printf '%s\n' "$line"
   case "$line" in
-  *"Fully synced"*) date +%s >"$STATE_DIR/last-sync" ;;
+  *"Fully synced"*) date +%s >"$STATE_DIR/last-sync.new" && mv -f "$STATE_DIR/last-sync.new" "$STATE_DIR/last-sync" ;;
   esac
 done
 exit "${PIPESTATUS[0]}"
