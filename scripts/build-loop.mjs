@@ -30,8 +30,11 @@ const INTERVAL = Number(env("BUILD_INTERVAL_SECONDS", "10")) * 1000
 const BUILD_TIMEOUT = Number(env("BUILD_TIMEOUT_SECONDS", "900")) * 1000
 const CONCURRENCY = env("QUARTZ_CONCURRENCY", "2")
 const RETRY_INTERVAL = 60_000
-const WARM_TIMEOUT = 60_000
-const RECONCILE_INTERVAL = 24 * 60 * 60_000
+// A batch the watcher never starts rebuilding for, or never finishes, falls back to a clean build.
+const NO_REBUILD_GRACE = 60_000
+const INCREMENTAL_TIMEOUT = Number(env("INCREMENTAL_TIMEOUT_SECONDS", "600")) * 1000
+// Clean reconciliation runs in this UTC hour (11 = 3-4 am Pacific) when incremental publishes happened.
+const RECONCILE_HOUR_UTC = Number(env("RECONCILE_HOUR_UTC", "11"))
 const KEEP_BUILDS = 2
 // Folders that never render (also excluded from sync): keep in step with quartz.config.yaml.
 const IGNORED = new Set([".obsidian", ".trash", ".git", "About Me", "Scratch"])
@@ -185,10 +188,12 @@ function stage(entries) {
 
 function writeHome(content, entries) {
   if (!existsSync(join(VAULT, "index.md"))) {
-    const home = join(content, "index.md")
-    writeFileSync(home, homePage(entries))
+    // Written beside the tree and renamed in, so the watcher never reads half a page.
+    const tmp = join(WORK, "index.md.new")
+    writeFileSync(tmp, homePage(entries))
     const newest = Math.max(...entries.map((e) => e[2]), Date.now())
-    utimesSync(home, new Date(newest), new Date(newest))
+    utimesSync(tmp, new Date(newest), new Date(newest))
+    renameSync(tmp, join(content, "index.md"))
   }
 }
 
@@ -232,71 +237,41 @@ function prune() {
   }
 }
 
+// ---- rendering: one long-lived stock Quartz watcher, fed from the synced mirror ----
+// Quartz v5's watch rebuild re-renders every changed note plus every virtual page (folder
+// and tag listings, ~2k on the real vault), so one rebuild takes about a minute in
+// production. Everything a sync can do (new notes, edits, frontmatter, deletes,
+// attachments) goes through that watcher; a clean build happens only at startup, after a
+// watcher failure, on an overlay change, or in the nightly reconciliation that clears output
+// watch mode leaves behind (old alias redirects, emptied tag and folder pages).
 let quartz = null
-// Metadata changes can remove an alias, change a permalink or hide a page;
-// trust only a clean render to remove all old output in those cases.
-const frontmatter = (file) => readFileSync(file, "utf8").match(/^\uFEFF?---[ \t]*\r?\n[\s\S]*?\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/)?.[0]
-let staged = null
+let quartzRev = null
+let staged = null // Map<relative path, signature> of what WORK/content holds
 let lastFull = 0
+let incrementalSinceFull = false
+let pending = null // the batch handed to the watcher and not yet published
+let forceFull = null
 
-async function render(fp, partial) {
-  const entries = new Map(fp.entries.map(([path, size, mtime, ctime]) => [path, { signature: `${size}:${mtime}:${ctime}`, mtime }]))
-  const changed = staged ? [...entries.keys()].filter((path) => entries.get(path).signature !== staged.get(path)?.signature) : []
-  // Removals/renames require a clean rebuild: some plugin outputs (e.g. aliases)
-  // are not removed by stock watch mode. Full reconciliation also repairs links
-  // and embeds on unchanged pages when their targets have changed.
-  const removed = staged && [...staged.keys()].some((path) => !entries.has(path))
-  const warm = quartz && !removed && changed.length && changed.every((path) => path.endsWith(".md") && (!staged.has(path) ||
-    frontmatter(join(VAULT, path)) === frontmatter(join(WORK, "content", path)))) &&
-    Date.now() - lastFull < RECONCILE_INTERVAL
-  let mode = "full"
-  if (warm) {
-    try {
-      const generation = quartz.generation()
-      const since = Date.now()
-      for (const path of changed) {
-        const dest = join(WORK, "content", path)
-        mkdirSync(dirname(dest), { recursive: true })
-        // Rename from outside the watched tree so Quartz never sees a half-written note.
-        const tmp = join(WORK, "note.new")
-        copyFileSync(join(VAULT, path), tmp)
-        const mtime = new Date(entries.get(path).mtime)
-        utimesSync(tmp, mtime, mtime)
-        renameSync(tmp, dest)
-      }
-      writeHome(join(WORK, "content"), fp.entries)
-      let validated = -1
-      await quartz.settle(generation, WARM_TIMEOUT, () => {
-        const complete = quartz.generation()
-        if (complete === validated) return false
-        validated = complete
-        const index = JSON.parse(readFileSync(join(quartz.output, "static/contentIndex.json"), "utf8"))
-        const byPath = new Map(Object.entries(index).map(([slug, note]) => [note.filePath, slug]))
-        return changed.every((path) => {
-          const slug = byPath.get(path)
-          if (!slug) return false
-          const html = join(quartz.output, `${slug}.html`)
-          return existsSync(html) && statSync(html).mtimeMs >= since - 1
-        })
-      })
-      mode = "incremental"
-    } catch (e) {
-      log("warn", "incremental_fallback", { detail: String(e.message ?? e) })
-    }
-  }
-  if (mode === "full") {
-    if (quartz) await quartz.close()
-    quartz = null
-    const content = stage(fp.entries)
-    const output = join(WORK, "quartz-output")
-    renderQuartzConfig()
-    const buildLog = join(WORK, "build.log")
-    writeFileSync(buildLog, "")
-    quartz = startQuartz({ cwd: QUARTZ, content, output, concurrency: CONCURRENCY,
-      log: (line) => appendFileSync(buildLog, `${line}\n`) })
-    await quartz.settle(null, BUILD_TIMEOUT)
-    lastFull = Date.now()
-  }
+const signatures = (fp) => new Map(fp.entries.map(([path, size, mtime, ctime]) => [path, { signature: `${size}:${mtime}:${ctime}`, mtime }]))
+// Quartz's watcher only sees files with an extension and no dot-segment (its content glob).
+const watchable = (path) => /\.[^/]+$/.test(path) && !path.split("/").some((s) => s.startsWith("."))
+
+function reconcileDue() {
+  if (!incrementalSinceFull) return false
+  const age = Date.now() - lastFull
+  return age >= 48 * 3_600_000 || (age >= 20 * 3_600_000 && new Date().getUTCHours() === RECONCILE_HOUR_UTC)
+}
+
+function fullReason(rev) {
+  if (!quartz) return "start"
+  if (quartz.failed()) return `watcher-failed: ${String(quartz.failed().message ?? quartz.failed()).slice(0, 200)}`
+  if (rev !== quartzRev) return "overlay-changed"
+  if (forceFull) return forceFull
+  if (!pending && reconcileDue()) return "nightly-reconcile"
+  return null
+}
+
+async function snapshot(partial) {
   // Never hard-link to the mutable renderer output. rsync may hard-link only
   // against the previous *published* snapshot to avoid copying unchanged assets.
   const previous = currentName()
@@ -304,38 +279,65 @@ async function render(fp, partial) {
     ...(previous ? [`--link-dest=${join(SITE, previous)}`] : []),
     `${quartz.output}/`, `${partial}/`], { timeout: BUILD_TIMEOUT })
   if (copy.code !== 0) throw new Error(`snapshot failed: ${copy.out.slice(-300)}`)
-  staged = entries
-  return mode
 }
 
-async function build(fp, rev) {
+async function publish(fp, rev, started, mode, partial, name) {
+  if (!existsSync(join(partial, "index.html"))) throw new Error("Quartz did not render a home page")
+  const slim = await run("node", [`${APP}/scripts/slim-content-index.mjs`, partial])
+  if (slim.code !== 0) throw new Error(`slim index failed: ${slim.out.slice(-300)}`)
+  const previous = currentName()
+  renameSync(partial, join(SITE, name))
+  swapLink(SITE, "current", name)
+  const finished = Date.now()
+  status.build = {
+    name,
+    previous,
+    hash: fp.hash,
+    overlay: rev,
+    startedAt: new Date(started).toISOString(),
+    finishedAt: new Date(finished).toISOString(),
+    seconds: Math.round((finished - started) / 1000),
+    notes: fp.notes,
+    files: fp.files,
+    mode,
+  }
+  status.lastError = null
+  log("info", "published", { build: name, seconds: status.build.seconds, notes: fp.notes, mode })
+}
+
+const buildName = (started, fp) => `build-${new Date(started).toISOString().replace(/[-:]/g, "").slice(0, 15)}-${fp.hash.slice(0, 8)}`
+
+async function fullBuild(fp, rev, reason) {
   const started = Date.now()
-  const name = `build-${new Date(started).toISOString().replace(/[-:]/g, "").slice(0, 15)}-${fp.hash.slice(0, 8)}`
+  const name = buildName(started, fp)
   const partial = join(SITE, `${name}.partial`)
   rmSync(partial, { recursive: true, force: true })
+  log("info", "full_build", { reason })
   try {
-    const mode = await render(fp, partial)
-    if (!existsSync(join(partial, "index.html"))) throw new Error("Quartz did not render a home page")
-    const slim = await run("node", [`${APP}/scripts/slim-content-index.mjs`, partial])
-    if (slim.code !== 0) throw new Error(`slim index failed: ${slim.out.slice(-300)}`)
-    const previous = currentName()
-    renameSync(partial, join(SITE, name))
-    swapLink(SITE, "current", name)
-    const finished = Date.now()
-    status.build = {
-      name,
-      previous,
-      hash: fp.hash,
-      overlay: rev,
-      startedAt: new Date(started).toISOString(),
-      finishedAt: new Date(finished).toISOString(),
-      seconds: Math.round((finished - started) / 1000),
-      notes: fp.notes,
-      files: fp.files,
-      mode,
-    }
-    status.lastError = null
-    log("info", "published", { build: name, seconds: status.build.seconds, notes: fp.notes, mode })
+    if (quartz) await quartz.close()
+    quartz = null
+    pending = null
+    forceFull = null
+    const content = stage(fp.entries)
+    const output = join(WORK, "quartz-output")
+    renderQuartzConfig()
+    const buildLog = join(WORK, "build.log")
+    writeFileSync(buildLog, "")
+    quartz = startQuartz({ cwd: QUARTZ, content, output, concurrency: CONCURRENCY,
+      log: (line) => {
+        appendFileSync(buildLog, `${line}\n`)
+        // Surface the watcher's rebuild timing and errors in the service log.
+        if (/^(Done rebuilding|Rebuild failed|Content scan failed)|ERROR|Failed to/.test(line.trim())) {
+          log(/Done rebuilding/.test(line) ? "info" : "warn", "quartz", { line: line.trim().slice(0, 300) })
+        }
+      } })
+    await quartz.settle(null, BUILD_TIMEOUT)
+    quartzRev = rev
+    staged = signatures(fp)
+    lastFull = Date.now()
+    incrementalSinceFull = false
+    await snapshot(partial)
+    await publish(fp, rev, started, "full", partial, name)
     return true
   } catch (e) {
     if (quartz) await quartz.close()
@@ -346,6 +348,70 @@ async function build(fp, rev) {
     log("error", "build_failed", { detail: status.lastError.detail })
     return false
   }
+}
+
+// Hand the vault's changes since the last batch to the watcher. Returns the paths Quartz will
+// rebuild for, or null when nothing it watches changed.
+function stageChanges(fp) {
+  const entries = signatures(fp)
+  const changed = [...entries.keys()].filter((path) => entries.get(path).signature !== staged.get(path)?.signature)
+  const removed = [...staged.keys()].filter((path) => !entries.has(path))
+  if (!changed.length && !removed.length) return null
+  const content = join(WORK, "content")
+  for (const path of changed) {
+    const dest = join(content, path)
+    mkdirSync(dirname(dest), { recursive: true })
+    // Rename from outside the watched tree so Quartz never sees a half-written file.
+    const tmp = join(WORK, "note.new")
+    copyFileSync(join(VAULT, path), tmp)
+    const mtime = new Date(entries.get(path).mtime)
+    utimesSync(tmp, mtime, mtime)
+    renameSync(tmp, dest)
+  }
+  for (const path of removed) rmSync(join(content, path), { force: true })
+  writeHome(content, fp.entries)
+  staged = entries
+  const watched = { changed: changed.filter(watchable), removed: removed.filter(watchable) }
+  log("info", "changes_staged", {
+    changed: changed.length, removed: removed.length,
+    sample: [...changed, ...removed.map((p) => `-${p}`)].slice(0, 5),
+  })
+  return watched.changed.length || watched.removed.length ? watched : null
+}
+
+// Publish the watcher's output once a rebuild that started after the batch has finished.
+async function publishIncremental(fp, rev) {
+  if (!(quartz.started() > pending.after && quartz.idle())) return false
+  const index = JSON.parse(readFileSync(join(quartz.output, "static/contentIndex.json"), "utf8"))
+  const byPath = new Map(Object.values(index).map((note) => [note.filePath, note.slug]))
+  const stale = pending.changed.filter((path) => {
+    if (!path.endsWith(".md")) return false
+    const slug = byPath.get(path)
+    if (!slug) return false // unlisted, draft or otherwise unpublished: nothing to check
+    const html = join(quartz.output, `${slug}.html`)
+    return !existsSync(html) || statSync(html).mtimeMs < pending.since - 1
+  })
+  if (stale.length) {
+    // A file the poller saw late goes into the next rebuild; wait for it.
+    log("info", "incremental_waiting", { stale: stale.slice(0, 5) })
+    return false
+  }
+  const lingering = pending.removed.filter((path) => byPath.has(path))
+  if (lingering.length) log("warn", "removed_still_indexed", { paths: lingering.slice(0, 5) })
+  const name = buildName(Date.now(), fp)
+  const partial = join(SITE, `${name}.partial`)
+  rmSync(partial, { recursive: true, force: true })
+  const generation = quartz.started()
+  await snapshot(partial)
+  if (quartz.started() !== generation || !quartz.idle()) {
+    // A rebuild began while copying: the copy may hold half-written files.
+    rmSync(partial, { recursive: true, force: true })
+    return false
+  }
+  await publish(fp, rev, pending.since, "incremental", partial, name)
+  incrementalSinceFull = true
+  pending = null
+  return true
 }
 
 function swapLink(dir, link, target) {
@@ -415,28 +481,50 @@ async function tick() {
     status.state = "waiting-for-first-sync"
     return
   }
-  const fp = vaultFingerprint()
   const rev = overlayRevision()
+  // While a batch is in flight the loop polls every second; the batch's own fingerprint is
+  // what gets published, so skip re-walking the vault until it lands.
+  const fp = pending && !fullReason(rev) ? pending.fp : vaultFingerprint()
   // A first sync still downloading looks like a partial vault: wait for the heartbeat.
   if (fp.notes === 0) {
     status.state = "waiting-for-first-sync"
     return
   }
-  const served = status.build
-  const unchanged = served && served.hash === fp.hash && served.overlay === rev && currentName()
-  const reconcile = served?.mode === "incremental" && Date.now() - lastFull >= RECONCILE_INTERVAL
-  if (unchanged && !reconcile) {
+  const reason = fullReason(rev)
+  if (reason) {
+    if (failedHash === `${fp.hash}:${rev}` && Date.now() < retryAt) return
+    status.state = "building"
+    writeStatus()
+    const ok = await fullBuild(fp, rev, reason)
+    failedHash = ok ? null : `${fp.hash}:${rev}`
+    retryAt = Date.now() + RETRY_INTERVAL
+    status.state = ok ? "serving" : "build-failed"
+    if (ok) prune()
+    return
+  }
+  // One batch in flight at a time: the watcher goes idle between batches, so every
+  // publish copies a settled output even while the vault keeps changing.
+  if (!pending) {
+    const batch = stageChanges(fp)
+    if (batch) pending = { ...batch, fp, since: Date.now(), after: quartz.started() }
+  }
+  if (!pending) {
     status.state = "serving"
     return
   }
-  if (failedHash === `${fp.hash}:${rev}` && Date.now() < retryAt) return
   status.state = "building"
-  writeStatus()
-  const ok = await build(fp, rev)
-  failedHash = ok ? null : `${fp.hash}:${rev}`
-  retryAt = Date.now() + RETRY_INTERVAL
-  status.state = ok ? "serving" : "build-failed"
-  if (ok) prune()
+  if (await publishIncremental(fp, rev)) {
+    status.state = "serving"
+    prune()
+    return
+  }
+  const waited = Date.now() - pending.since
+  if (quartz.started() === pending.after && quartz.idle() && waited > NO_REBUILD_GRACE) {
+    forceFull = "watch-missed-change"
+  } else if (waited > INCREMENTAL_TIMEOUT) {
+    forceFull = "incremental-timeout"
+  }
+  if (forceFull) log("warn", "incremental_fallback", { reason: forceFull, waitedSeconds: Math.round(waited / 1000) })
 }
 
 // Resume after a restart: the served build's metadata lives next to it.
@@ -474,6 +562,7 @@ while (!stopping) {
   writeStatus()
   refreshEnrichment()
   // Idle waits are short until the vault exists, so the first build starts promptly.
-  const wait = status.state === "awaiting-setup" || status.state === "waiting-for-first-sync" ? 15_000 : INTERVAL
+  const wait = status.state === "awaiting-setup" || status.state === "waiting-for-first-sync" ? 15_000
+    : pending ? 1_000 : INTERVAL
   await new Promise((r) => setTimeout(r, wait))
 }

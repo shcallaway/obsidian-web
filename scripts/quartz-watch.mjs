@@ -13,6 +13,7 @@ export function startQuartz({ cwd, content, output, concurrency, log }) {
   let ready = false
   let busy = false
   let completed = 0
+  let started = 0
   let changedAt = Date.now()
   let failure
   const done = new Promise((resolve) => child.once("close", (code) => {
@@ -24,7 +25,10 @@ export function startQuartz({ cwd, content, output, concurrency, log }) {
     createInterface({ input: stream }).on("line", (line) => {
       log(line)
       if (/^Watching .+ content files .* using polling \(ready\)/.test(line)) ready = true
-      if (line.startsWith("Detected change, rebuilding")) busy = true
+      if (line.startsWith("Detected change, rebuilding")) {
+        busy = true
+        started++
+      }
       if (line.startsWith("Done rebuilding in")) {
         completed++
         busy = false
@@ -36,6 +40,11 @@ export function startQuartz({ cwd, content, output, concurrency, log }) {
   return {
     output,
     generation: () => completed,
+    // Rebuilds that have begun; a batch is live once one that began after it has completed.
+    started: () => started,
+    failed: () => failure,
+    // Settled: no rebuild running and the poller has had time to deliver another batch.
+    idle: () => !failure && ready && !busy && completed === started && Date.now() - changedAt >= 2_500,
     async settle(after, timeout, validate = () => true) {
       const deadline = Date.now() + timeout
       while (Date.now() < deadline) {
