@@ -481,8 +481,10 @@ async function tick() {
     status.state = "waiting-for-first-sync"
     return
   }
-  const fp = vaultFingerprint()
   const rev = overlayRevision()
+  // While a batch is in flight the loop polls every second; the batch's own fingerprint is
+  // what gets published, so skip re-walking the vault until it lands.
+  const fp = pending && !fullReason(rev) ? pending.fp : vaultFingerprint()
   // A first sync still downloading looks like a partial vault: wait for the heartbeat.
   if (fp.notes === 0) {
     status.state = "waiting-for-first-sync"
@@ -504,7 +506,7 @@ async function tick() {
   // publish copies a settled output even while the vault keeps changing.
   if (!pending) {
     const batch = stageChanges(fp)
-    if (batch) pending = { ...batch, since: Date.now(), after: quartz.started() }
+    if (batch) pending = { ...batch, fp, since: Date.now(), after: quartz.started() }
   }
   if (!pending) {
     status.state = "serving"
@@ -560,6 +562,7 @@ while (!stopping) {
   writeStatus()
   refreshEnrichment()
   // Idle waits are short until the vault exists, so the first build starts promptly.
-  const wait = status.state === "awaiting-setup" || status.state === "waiting-for-first-sync" ? 15_000 : INTERVAL
+  const wait = status.state === "awaiting-setup" || status.state === "waiting-for-first-sync" ? 15_000
+    : pending ? 1_000 : INTERVAL
   await new Promise((r) => setTimeout(r, wait))
 }
