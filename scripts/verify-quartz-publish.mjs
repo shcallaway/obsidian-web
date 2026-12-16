@@ -2,6 +2,7 @@
 import { spawn } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
 import { mkdir, mkdtemp, readdir, readFile, rm, rmdir, writeFile } from "node:fs/promises"
+import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { startQuartz } from "./quartz-watch.mjs"
@@ -80,10 +81,50 @@ async function outputKind(dir, path) {
   return "otherHtml"
 }
 
+const explorer = /(aria-controls="explorer-|id="explorer-)\d+(?=")/g
+const normalizeExplorer = (html) => html.replace(explorer, (_, prefix) => `${prefix}0`)
+
+// Use Quartz's locked HTML parser only for mismatches, never for equality. Report
+// only allowlisted rendering regions at the byte-diff boundaries, never snippets.
+let parseHtml
+function renderRegions(a, b) {
+  parseHtml ??= createRequire(join(patched, "package.json"))("parse5").parse
+  let start = 0, suffix = 0
+  const shortest = Math.min(a.length, b.length)
+  while (start < shortest && a[start] === b[start]) start++
+  while (suffix < shortest - start && a[a.length - 1 - suffix] === b[b.length - 1 - suffix]) suffix++
+  function regions(html) {
+    const doc = parseHtml(html, { sourceCodeLocationInfo: true })
+    function at(node, offset, region = "page") {
+      const loc = node.sourceCodeLocation
+      if (loc && (offset < loc.startOffset || offset >= loc.endOffset)) return null
+      const attrs = node.attrs ?? []
+      const cls = attrs.find(({ name }) => name === "class")?.value.split(/\s+/) ?? []
+      const component = attrs.find(({ name }) => name === "data-quartz-component")?.value
+      if (node.tagName === "head") region = "head"
+      else if (component === "Breadcrumbs") region = "breadcrumbs"
+      else if (component === "Backlinks") region = "backlinks"
+      else if (component === "ContentMeta") region = "contentMeta"
+      else if (cls.includes("bases-page")) region = "bases"
+      else if (node.tagName === "blockquote" && cls.includes("transclude")) region = "transclude"
+      else if (node.tagName === "article") region = "article"
+      for (const child of node.childNodes ?? []) {
+        const match = at(child, offset, region)
+        if (match) return match
+      }
+      if (loc?.attrs?.href && loc.attrs.href.startOffset <= offset && offset < loc.attrs.href.endOffset) {
+        return `${region}:href`
+      }
+      return region
+    }
+    const end = html.length - suffix
+    return end > start ? [at(doc, start), at(doc, end - 1)] : []
+  }
+  return new Set([...regions(a), ...regions(b)])
+}
+
 // Diagnose byte differences without accepting them or logging vault-derived values.
 function htmlDifference(a, b) {
-  const explorer = /(aria-controls="explorer-|id="explorer-)\d+(?=")/g
-  const normalizeExplorer = (html) => html.replace(explorer, (_, prefix) => `${prefix}0`)
   if (normalizeExplorer(a) === normalizeExplorer(b)) return "explorerIds"
   const times = /(<time\b[^>]*\bdatetime=")[^"]*("[^>]*>)[^<]*(<\/time>)/g
   if (a.replace(times, "$1$2$3") === b.replace(times, "$1$2$3")) return "timeElements"
@@ -97,11 +138,12 @@ function htmlDifference(a, b) {
   return "bodyOnly"
 }
 
-async function compare(label, a, b, normalize = false, startup, seen) {
+async function compare(label, a, b, { normalize = false, startup, seen, coldDifferences } = {}) {
   const [left, right] = await Promise.all([manifest(a, normalize), manifest(b, normalize)])
   let missing = 0, extra = 0, different = 0, differentInEarlierScenarios = 0
-  let watchUnchangedSinceStartup = 0, freshUnchangedSinceStartup = 0
-  const mismatches = {}, htmlDifferences = {}
+  let watchUnchangedSinceStartup = 0, freshUnchangedSinceStartup = 0, differentInCold = 0
+  const mismatches = {}, htmlDifferences = {}, htmlRegions = {}
+  const differingPaths = new Set()
   const count = (key) => { mismatches[key] = (mismatches[key] ?? 0) + 1 }
   for (const [path, hash] of left) {
     if (!right.has(path)) {
@@ -109,6 +151,8 @@ async function compare(label, a, b, normalize = false, startup, seen) {
       count(`missing:${await outputKind(a, path)}`)
     } else if (right.get(path) !== hash) {
       different++
+      differingPaths.add(path)
+      if (coldDifferences?.has(path)) differentInCold++
       const [from, to] = await Promise.all([outputKind(a, path), outputKind(b, path)])
       count(`different:${from}->${to}`)
       if (seen?.has(path)) differentInEarlierScenarios++
@@ -119,6 +163,10 @@ async function compare(label, a, b, normalize = false, startup, seen) {
         const [before, after] = await Promise.all([readFile(join(a, path), "utf8"), readFile(join(b, path), "utf8")])
         const kind = htmlDifference(before, after)
         htmlDifferences[kind] = (htmlDifferences[kind] ?? 0) + 1
+        for (const region of renderRegions(normalize ? normalizeExplorer(before) : before,
+          normalize ? normalizeExplorer(after) : after)) {
+          htmlRegions[region] = (htmlRegions[region] ?? 0) + 1
+        }
       }
     }
   }
@@ -127,9 +175,9 @@ async function compare(label, a, b, normalize = false, startup, seen) {
     extra++
     count(`extra:${await outputKind(b, path)}`)
   }
-  const watchDiagnostics = startup ? { differentInEarlierScenarios, watchUnchangedSinceStartup, freshUnchangedSinceStartup } : {}
-  console.log(JSON.stringify({ label, files: left.size, missing, extra, different, mismatches, htmlDifferences, ...watchDiagnostics }))
-  return missing === 0 && extra === 0 && different === 0
+  const watchDiagnostics = startup ? { differentInEarlierScenarios, watchUnchangedSinceStartup, freshUnchangedSinceStartup, differentInCold } : {}
+  console.log(JSON.stringify({ label, files: left.size, missing, extra, different, mismatches, htmlDifferences, htmlRegions, ...watchDiagnostics }))
+  return { matches: missing === 0 && extra === 0 && different === 0, differingPaths }
 }
 
 try {
@@ -140,11 +188,12 @@ try {
       console.log(JSON.stringify({ rebuildMs, parseDoneMs, writes }))
     } })
   await watcher.settle(null, timeout)
-  let matches = await compare("stock full vs patched startup", cold, live, true)
+  const coldComparison = await compare("stock full vs patched startup", cold, live, { normalize: true })
+  let matches = coldComparison.matches
   if (!matches) {
     // Isolate differences introduced by watch startup from changes to full emit.
     await build(patched, baseline)
-    await compare("stock full vs patched full", cold, baseline, true)
+    await compare("stock full vs patched full", cold, baseline, { normalize: true })
     await compare("patched full vs patched startup", baseline, live)
     await rm(baseline, { recursive: true, force: true })
   }
@@ -167,7 +216,9 @@ try {
     console.log(JSON.stringify({ label, localSettleMs: Math.round(performance.now() - start) }))
     await rm(fresh, { recursive: true, force: true })
     await build(patched, fresh)
-    if (!(await compare(`${label}: watch vs fresh`, live, fresh, false, startup, seen))) matches = false
+    const result = await compare(`${label}: watch vs fresh`, live, fresh,
+      { startup, seen, coldDifferences: coldComparison.differingPaths })
+    if (!result.matches) matches = false
   }
   if (!matches) throw new Error("Quartz parity failed; see aggregate results")
 } finally {
