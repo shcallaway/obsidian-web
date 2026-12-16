@@ -80,10 +80,28 @@ async function outputKind(dir, path) {
   return "otherHtml"
 }
 
-async function compare(label, a, b, normalize = false) {
+// Diagnose byte differences without accepting them or logging vault-derived values.
+function htmlDifference(a, b) {
+  const explorer = /(aria-controls="explorer-|id="explorer-)\d+(?=")/g
+  const normalizeExplorer = (html) => html.replace(explorer, (_, prefix) => `${prefix}0`)
+  if (normalizeExplorer(a) === normalizeExplorer(b)) return "explorerIds"
+  const times = /(<time\b[^>]*\bdatetime=")[^"]*("[^>]*>)[^<]*(<\/time>)/g
+  if (a.replace(times, "$1$2$3") === b.replace(times, "$1$2$3")) return "timeElements"
+  const split = (html) => {
+    const end = html.indexOf("</head>")
+    return end < 0 ? ["", html] : [html.slice(0, end), html.slice(end)]
+  }
+  const [aHead, aBody] = split(a), [bHead, bBody] = split(b)
+  if (aBody === bBody) return "headOnly"
+  if (aHead !== bHead) return "headAndBody"
+  return "bodyOnly"
+}
+
+async function compare(label, a, b, normalize = false, startup, seen) {
   const [left, right] = await Promise.all([manifest(a, normalize), manifest(b, normalize)])
-  let missing = 0, extra = 0, different = 0
-  const mismatches = {}
+  let missing = 0, extra = 0, different = 0, differentInEarlierScenarios = 0
+  let watchUnchangedSinceStartup = 0, freshUnchangedSinceStartup = 0
+  const mismatches = {}, htmlDifferences = {}
   const count = (key) => { mismatches[key] = (mismatches[key] ?? 0) + 1 }
   for (const [path, hash] of left) {
     if (!right.has(path)) {
@@ -93,6 +111,15 @@ async function compare(label, a, b, normalize = false) {
       different++
       const [from, to] = await Promise.all([outputKind(a, path), outputKind(b, path)])
       count(`different:${from}->${to}`)
+      if (seen?.has(path)) differentInEarlierScenarios++
+      seen?.add(path)
+      if (startup?.get(path) === hash) watchUnchangedSinceStartup++
+      if (startup?.get(path) === right.get(path)) freshUnchangedSinceStartup++
+      if (path.endsWith(".html")) {
+        const [before, after] = await Promise.all([readFile(join(a, path), "utf8"), readFile(join(b, path), "utf8")])
+        const kind = htmlDifference(before, after)
+        htmlDifferences[kind] = (htmlDifferences[kind] ?? 0) + 1
+      }
     }
   }
   for (const path of right.keys()) {
@@ -100,7 +127,8 @@ async function compare(label, a, b, normalize = false) {
     extra++
     count(`extra:${await outputKind(b, path)}`)
   }
-  console.log(JSON.stringify({ label, files: left.size, missing, extra, different, mismatches }))
+  const watchDiagnostics = startup ? { differentInEarlierScenarios, watchUnchangedSinceStartup, freshUnchangedSinceStartup } : {}
+  console.log(JSON.stringify({ label, files: left.size, missing, extra, different, mismatches, htmlDifferences, ...watchDiagnostics }))
   return missing === 0 && extra === 0 && different === 0
 }
 
@@ -121,6 +149,8 @@ try {
     await rm(baseline, { recursive: true, force: true })
   }
   await rm(cold, { recursive: true, force: true })
+  const startup = await manifest(live, false)
+  const seen = new Set()
   await mkdir(dirname(note), { recursive: true })
   const text = (title, tag, alias, body) => `---\ntitle: ${title}\ntags: [${tag}]\naliases: [${alias}]\n---\n${body}\n`
   const initialTag = `${probe}/initial`, initialAlias = `${probe}-alias`
@@ -137,7 +167,7 @@ try {
     console.log(JSON.stringify({ label, localSettleMs: Math.round(performance.now() - start) }))
     await rm(fresh, { recursive: true, force: true })
     await build(patched, fresh)
-    if (!(await compare(`${label}: watch vs fresh`, live, fresh))) matches = false
+    if (!(await compare(`${label}: watch vs fresh`, live, fresh, false, startup, seen))) matches = false
   }
   if (!matches) throw new Error("Quartz parity failed; see aggregate results")
 } finally {
