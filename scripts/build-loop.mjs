@@ -238,13 +238,10 @@ function prune() {
   }
 }
 
-// ---- rendering: one long-lived stock Quartz watcher, fed from the synced mirror ----
-// Quartz v5's watch rebuild re-renders every changed note plus every virtual page (folder
-// and tag listings, ~2k on the real vault), so one rebuild takes about a minute in
-// production. Everything a sync can do (new notes, edits, frontmatter, deletes,
-// attachments) goes through that watcher; a clean build happens only at startup, after a
-// watcher failure, on an overlay change, or in the nightly reconciliation that clears output
-// watch mode leaves behind (old alias redirects, emptied tag and folder pages).
+// ---- rendering: one long-lived patched Quartz watcher, fed from the synced mirror ----
+// Rebuilds reconcile the managed page/redirect outputs before the watcher signals
+// completion. Startup, failures, overlay changes and nightly reconciliation still
+// build into a clean tree; nginx keeps serving the last good snapshot until publish.
 let quartz = null
 let quartzRev = null
 let staged = null // Map<relative path, signature> of what WORK/content holds
