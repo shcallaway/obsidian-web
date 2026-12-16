@@ -57,14 +57,14 @@ path-bearing diffs to CI or GitHub. In two local Quartz checkouts at the Dockerf
 pinned SHA, run `npm ci` and apply the same Dockerfile overlays to both (including
 rendering `__SITE_HOST__` to the same hostname). In the patched checkout only, run
 `git apply /absolute/path/to/obsidian-web/patches/*.patch`. Use the same content path
-and Node 22 for both builds. `scripts/verify-quartz-publish.mjs` takes a disposable
-snapshot copy and the two prepared checkouts, runs one stock full build and a patched
-watch startup, then compares incremental against a fresh patched build after creation,
-body edit, title/tag/alias edit, and deletion. It prints aggregate file and mismatch
-counts and fixed output categories, without exposing paths. All verifier builds
-share one render instant so that stock fallback dates that use the build clock
-(e.g. malformed frontmatter dates) don't vary between builds. File mtimes,
-explicit dates and measured timings are unchanged. If startup differs,
+and Node 22.15 or later in the 22.x line for both builds. The verifier at
+`scripts/verify-quartz-publish.mjs` takes a disposable snapshot copy and the two
+prepared checkouts. It compares a stock full build to patched watch startup, then
+compares incremental against fresh patched builds after creation, body edit,
+title/tag/alias edit, and deletion. It prints aggregate counts and fixed output
+categories without exposing paths. A verifier-only loader gives the pinned date
+plugin one shared fallback instant (e.g. for malformed frontmatter dates).
+File mtimes, explicit dates and the watcher's real clock are unchanged. If startup differs,
 an additional patched full build distinguishes startup from full-emit differences.
 The verifier still runs all four watch scenarios on a byte mismatch and exits
 nonzero at the end. The cold comparison normalizes only the Explorer's generated
