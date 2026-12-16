@@ -7,7 +7,7 @@
 # ---- build stage: full image has the toolchain better-sqlite3 needs if no prebuilt binary matches
 FROM --platform=linux/amd64 node:22-bookworm AS build
 
-# Quartz v5.1.0, as an overlay on the upstream commit (not a fork).
+# Quartz v5.1.0, with a small, in-repo patch set on the upstream commit.
 ARG QUARTZ_SHA=2ec28ddd04984d4827b5e1718a9d85f20eced38a
 
 RUN git init -q /opt/quartz && \
@@ -18,6 +18,11 @@ RUN git init -q /opt/quartz && \
   rm -rf .git && \
   npm ci --no-audit --no-fund && \
   npm cache clean --force
+
+# Apply to the locked plugin distributions as well as Quartz itself. Fail the image
+# build on drift rather than silently running stock or a partially patched tree.
+COPY patches/*.patch /tmp/quartz-patches/
+RUN cd /opt/quartz && git apply /tmp/quartz-patches/*.patch
 
 # obsidian-headless, pagefind and the two font packages, pinned by package.json + lockfile.
 WORKDIR /opt/obsidian-web
