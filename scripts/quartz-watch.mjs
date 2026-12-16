@@ -1,4 +1,4 @@
-// Adapter for the pinned stock Quartz CLI. Only a settled private output is
+// Adapter for the pinned Quartz CLI. Only a settled private output is
 // copied into a publish candidate; nginx never reads the watcher's work tree.
 import { spawn } from "node:child_process"
 import { createInterface } from "node:readline"
@@ -24,7 +24,7 @@ export function startQuartz({ cwd, content, output, concurrency, profile, log, l
   child.once("error", (error) => { failure = error })
   for (const stream of [child.stdout, child.stderr]) {
     createInterface({ input: stream }).on("line", (line) => {
-      // Stock Quartz only reports each file *after* it was emitted. Record
+      // Quartz only reports each file *after* it was emitted. Record
       // offsets rather than calling these exact per-emitter runtimes.
       const emitted = /^\[emit:([^\]]+)\]/.exec(line)
       if (profile && emitted) {

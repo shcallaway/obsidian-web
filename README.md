@@ -6,7 +6,7 @@ ops reference: skill `self-hosted-mcp-servers` → `references/obsidian-web.md`.
 
 ```
 Obsidian Sync (E2EE) -- ob sync --continuous (mirror-remote, download only) --> /data/vault
-  build loop (checks the synced tree every 10 seconds): staged changes -> stock Quartz watch
+  build loop (checks the synced tree every 10 seconds): staged changes -> patched Quartz watch
   -> validate the changed pages and content index -> atomic `/data/site/current` swap.
   Pagefind and link diagnostics follow in one low-priority background job. The previous index
   remains available while the new one is generated; `/status.json` identifies both generations.
@@ -25,17 +25,64 @@ Obsidian Sync (E2EE) -- ob sync --continuous (mirror-remote, download only) --> 
 - `/status.json` (sync and build freshness, note and broken-link counts), `/broken-links.json`, `/health`, `/livez`.
 - Ignored and never synced: `.obsidian/`, `.trash/`, `About Me/`, `Scratch/`.
 
-Every change a sync makes (new notes, edits, frontmatter, deletes, attachments) goes to one
-long-lived stock Quartz watcher, one batch at a time; the loop publishes once a rebuild that
-began after the batch has finished and the changed pages are fresh. Quartz v5 re-renders every
-folder and tag page on each watch rebuild, so a batch takes about a minute on the real vault
-(~2k listing pages), not the ~8 minute clean build. Clean builds happen only at startup, after a
-watcher failure, on an overlay change, when the watcher never picks up or never finishes a batch
-(60 s / 10 min), and in the nightly reconciliation (`RECONCILE_HOUR_UTC`, default 11 = 3-4 am
-Pacific) that clears what watch mode leaves behind: redirects for removed aliases, pages for
-tags or folders that no longer exist, embeds on unchanged pages. Service logs carry
-`changes_staged`, `published` (`mode`, `seconds` from batch to publish), `full_build` with its
-reason, and the watcher's own `Done rebuilding` lines.
+Every synced change goes through one Quartz watcher, one batch at a time. The pinned
+patch set in [`patches/`](patches/) indexes tag/folder membership, skips unchanged listing
+and redirect outputs, and refreshes notes affected by link, embed, or breadcrumb changes.
+The content index is still rebuilt for graph, explorer, and search consumers. Pagefind
+and link diagnostics still run after publish. A clean render runs at startup, on watcher
+failure or timeout, on overlay changes, and nightly (`RECONCILE_HOUR_UTC`, default 11).
+The previous site remains available until the changed pages and index are ready. Inspect
+`changes_staged`, `quartz_profile`, and `published` (`mode`, `seconds`) to separate
+watcher time from staging and publish time.
 The 404 keeps its HTTP status, shows live build status and retries the original URL for three minutes.
 
 No unit tests (house rule): verify with a build, `node --check` and the live checks in the ops reference.
+
+
+### Maintaining the Quartz patches
+
+The Docker build applies the ordered patches after `npm ci` (the community package
+distributions are also pinned in upstream's lockfile). Do not apply them with fuzz or
+skip failed hunks. On an upgrade, make a clean checkout at the proposed Quartz SHA,
+install its lockfile, port the hunks, and repeat the output comparison below before
+changing `QUARTZ_SHA`. `QUARTZ_TRACK_NOTE_DEPENDENCIES=1` is specific to the layout in
+this repo, including exactly one Explorer instance. Audit the dependency keys before
+adding a server-rendered layout component that reads other notes. Disabling the flag
+rerenders notes and listings but still reconciles output bytes and prunes stale files.
+
+### Verify on a private vault snapshot
+
+Keep the snapshot on an authorized machine. Do not upload it, the build outputs, or
+path-bearing diffs to CI or GitHub. In two local Quartz checkouts at the Dockerfile's
+pinned SHA, run `npm ci` and apply the same Dockerfile overlays to both (including
+rendering `__SITE_HOST__` to the same hostname). In the patched checkout only, run
+`git apply /absolute/path/to/obsidian-web/patches/*.patch`. Use the same content path
+and Node 22 for both builds. `scripts/verify-quartz-publish.mjs` takes a disposable
+snapshot copy and the two prepared checkouts, runs one stock full build and a patched
+watch startup, then compares incremental against a fresh patched build after creation,
+body edit, title/tag/alias edit, and deletion. It prints aggregate file and mismatch
+counts. The cold comparison normalizes only the Explorer's generated ID pair; patched
+incrementals must be byte-identical to the fresh patched builds. Run with `--help` for
+arguments. Check live separately from an authorized tailnet client: require HTML
+sentinel plus the exact index key on create/edit, then 404 plus no index key on delete.
+
+### Draft for upstream (do not open without Sherwood's approval)
+
+**Title:** Reconcile Quartz watch page outputs and refresh links when addresses change
+
+**Problem:** Each watch rebuild regenerates virtual page listings and rewrites their
+HTML regardless of whether the listing changed. Removed virtual pages can persist until
+a full rebuild. Existing notes' shortest-path links can also retain stale resolutions
+when targets appear or disappear.
+
+**Proposal:** Track dispatcher-owned output paths and HTML digests per watch context;
+rebuild virtual metadata for the content index, write only new/changed outputs, prune
+removed paths, and reparse sources when their recorded link dependencies can resolve
+differently. Cold builds stay authoritative. The `02` and `04` patches form the Quartz
+core diff; apply them to a local branch at the pinned SHA. The obsidian-web-specific
+layout skip is opt-in; omit that policy, or formalize render dependencies through an
+upstream API, before submitting. The `01`, `03`, `05`, and `06` package patches target
+separate community plugins; port the JS hunks to their TypeScript sources independently.
+
+**Validation:** Compare cold and incremental outputs on the same snapshot after new,
+edit, metadata changes, and delete; report only counts/timings or a synthetic repro.

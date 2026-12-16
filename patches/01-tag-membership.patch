@@ -1,0 +1,129 @@
+--- a/node_modules/@quartz-community/tag-page/dist/index.js
++++ b/node_modules/@quartz-community/tag-page/dist/index.js
+@@ -2744,16 +2744,9 @@
+ }
+ 
+ // src/util/tags.ts
+-function hasChildTags(tag, allTags) {
+-  const prefix = `${tag}/`;
+-  for (const t of allTags) {
+-    if (t.startsWith(prefix)) return true;
+-  }
+-  return false;
+-}
+-function tagPageSlug(tag, allTags) {
++function tagPageSlug(tag, parents) {
+   if (tag === "index") return "tags/index";
+-  return hasChildTags(tag, allTags) ? joinSegments("tags", tag, "index") : joinSegments("tags", tag);
++  return parents.has(tag) ? joinSegments("tags", tag, "index") : joinSegments("tags", tag);
+ }
+ 
+ // src/components/styles/listPage.scss
+@@ -2765,8 +2758,33 @@
+   const result = resources.filter((r) => r !== void 0).flat();
+   return result.length === 0 ? void 0 : result;
+ }
+-function isListed(file) {
+-  return file.unlisted !== true;
++// The dispatcher shares one immutable array of membership inputs per emit.
++const indexesByFiles = new WeakMap();
++function indexListings(files) {
++  let index = indexesByFiles.get(files);
++  if (index) return index;
++  const byTag = new Map();
++  const descriptions = new Map();
++  for (const file of files) {
++    if (file.slug?.startsWith("tags/")) {
++      const key = file.slug.slice(5);
++      if (!descriptions.has(key)) descriptions.set(key, file);
++      if (key.endsWith("/index") && !descriptions.has(key.slice(0, -6))) {
++        descriptions.set(key.slice(0, -6), file);
++      }
++    }
++    if (file.unlisted === true) continue;
++    const tags = new Set((file.frontmatter?.tags ?? []).flatMap(getAllSegmentPrefixes));
++    for (const tag of tags) {
++      if (!byTag.has(tag)) byTag.set(tag, []);
++      byTag.get(tag).push(file);
++    }
++  }
++  const tags = [...byTag.keys()].sort((a, b) => a.localeCompare(b));
++  const parents = new Set(tags.flatMap((tag) => getAllSegmentPrefixes(tag).slice(0, -1)));
++  index = { byTag, descriptions, tags, parents };
++  indexesByFiles.set(files, index);
++  return index;
+ }
+ var TagContent_default = ((opts) => {
+   const options = { ...defaultOptions, ...opts };
+@@ -2780,28 +2798,17 @@
+     }
+     let tag = simplifySlug(slug.slice("tags/".length));
+     if (tag !== "/" && tag.endsWith("/")) tag = tag.slice(0, -1);
+-    const allPagesWithTag = (t) => allFiles.filter(isListed).filter(
+-      (file) => (file.frontmatter?.tags ?? []).flatMap(getAllSegmentPrefixes).includes(t)
+-    );
++    const { byTag, descriptions, tags, parents } = indexListings(allFiles);
+     const hastRoot = tree;
+     const content = hastRoot.children.length === 0 ? fd.description : htmlToJsx(hastRoot);
+     const cssClasses = fd.frontmatter?.cssclasses ?? [];
+     const classes = cssClasses.join(" ");
+     if (tag === "/") {
+-      const tags = [
+-        ...new Set(
+-          allFiles.filter(isListed).flatMap((data) => data.frontmatter?.tags ?? []).flatMap(getAllSegmentPrefixes)
+-        )
+-      ].sort((a, b) => a.localeCompare(b));
+-      const tagItemMap = /* @__PURE__ */ new Map();
+-      for (const t of tags) {
+-        tagItemMap.set(t, allPagesWithTag(t));
+-      }
+       return /* @__PURE__ */ jsxs("div", { class: "popover-hint", children: [
+         /* @__PURE__ */ jsx("article", { class: classes, children: /* @__PURE__ */ jsx("div", { class: "markdown-preview-view markdown-rendered", children: /* @__PURE__ */ jsx("p", { children: content }) }) }),
+         /* @__PURE__ */ jsx("p", { children: i18n(locale).pages.tagContent.totalTags({ count: tags.length }) }),
+         /* @__PURE__ */ jsx("div", { children: tags.map((t) => {
+-          const pages = tagItemMap.get(t);
++          const pages = byTag.get(t);
+           const listProps = {
+             ...props,
+             allFiles: pages
+@@ -2811,12 +2818,10 @@
+             limit: options.numPages,
+             sort: options?.sort
+           });
+-          const contentPage = allFiles.find(
+-            (file) => file.slug === `tags/${t}` || file.slug === `tags/${t}/index`
+-          );
++          const contentPage = descriptions.get(t);
+           const root2 = contentPage?.filePath ? contentPage?.htmlAst : void 0;
+           const tagDesc = !root2 || root2.children.length === 0 ? contentPage?.description : htmlToJsx(root2);
+-          const tagListingPage = contentPage?.slug ?? tagPageSlug(t, tags);
++          const tagListingPage = contentPage?.slug ?? tagPageSlug(t, parents);
+           const href = resolveRelative(slug, tagListingPage);
+           return /* @__PURE__ */ jsxs("div", { children: [
+             /* @__PURE__ */ jsx("h2", { children: /* @__PURE__ */ jsx("a", { class: "internal tag-link", href, children: t }) }),
+@@ -2837,7 +2842,7 @@
+         }) })
+       ] });
+     } else {
+-      const pages = allPagesWithTag(tag);
++      const pages = byTag.get(tag) ?? [];
+       const listProps = {
+         ...props,
+         allFiles: pages
+@@ -2873,6 +2878,7 @@
+     const tags = new Set(
+       allFiles.flatMap((data) => data.frontmatter?.tags ?? []).flatMap(getAllSegmentPrefixes)
+     );
++    const parents = new Set([...tags].flatMap((tag) => getAllSegmentPrefixes(tag).slice(0, -1)));
+     tags.add("index");
+     const existingTagSlugs = /* @__PURE__ */ new Set();
+     for (const [, file] of content) {
+@@ -2883,7 +2889,7 @@
+     }
+     const virtualPages = [];
+     for (const tag of tags) {
+-      const slug = tagPageSlug(tag, tags);
++      const slug = tagPageSlug(tag, parents);
+       if (existingTagSlugs.has(joinSegments("tags", tag)) || existingTagSlugs.has(joinSegments("tags", tag, "index"))) {
+         continue;
+       }

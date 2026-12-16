@@ -1,0 +1,25 @@
+--- a/node_modules/@quartz-community/folder-page/dist/index.js
++++ b/node_modules/@quartz-community/folder-page/dist/index.js
+@@ -2683,8 +2683,12 @@
+   const result = resources.filter((r) => r !== void 0).flat();
+   return result.length === 0 ? void 0 : result;
+ }
++const folderMembership = [new WeakMap(), new WeakMap()];
+ function pagesFromTrie(folder, showSubfolders) {
+-  return folder.children.map((node) => {
++  const cache = folderMembership[showSubfolders ? 1 : 0];
++  const indexed = cache.get(folder);
++  if (indexed) return indexed;
++  const pages = folder.children.map((node) => {
+     const nodeData = node.data;
+     if (nodeData) {
+       if (nodeData.unlisted === true) return void 0;
+@@ -2699,6 +2703,8 @@
+     }
+     return void 0;
+   }).filter((page) => page !== void 0);
++  cache.set(folder, pages);
++  return pages;
+ }
+ function pagesFromAllFiles(allFiles, folderSlug, showSubfolders) {
+   const folderPrefix = folderSlug.endsWith("/index") ? folderSlug.slice(0, -"index".length) : folderSlug.endsWith("/") ? folderSlug : folderSlug + "/";
