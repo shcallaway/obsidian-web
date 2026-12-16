@@ -66,6 +66,23 @@ incrementals must be byte-identical to the fresh patched builds. Run with `--hel
 arguments. Check live separately from an authorized tailnet client: require HTML
 sentinel plus the exact index key on create/edit, then 404 plus no index key on delete.
 
+### Verify inside Railway `web` (operator only)
+
+Set the `web` service variable `QUARTZ_PARITY_RUN` to a unique label (1–64 ASCII
+letters, digits, underscores or hyphens) for one normal `web` deployment. With it
+unset or empty, no check runs. The verifier waits until the viewer is serving, then
+copies a stable staged snapshot with mtimes intact. The staged input and published
+site are never modified. The run has low CPU and disk priority, uses private
+container-local scratch space, and drops service credentials before rendering.
+
+In Railway logs, filter by the run label and inspect `quartz_parity_result` events
+for the stock/patched and four watch/fresh counts. Require zero differences and
+`quartz_parity_passed`, which is emitted only after cleanup. A `quartz_parity_failed`
+event reports the failed phase but no note details. The ID is claimed once on the
+`web` volume; use a new label for a deliberate retry. Clear the variable without
+triggering a deploy after collecting the result. This does not exercise tailnet
+access or measure wall-clock publish latency.
+
 ### Draft for upstream (do not open without Sherwood's approval)
 
 **Title:** Reconcile Quartz watch page outputs and refresh links when addresses change

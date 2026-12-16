@@ -1,0 +1,6 @@
+#!/command/with-contenv bash
+# Don't restart a completed (or disabled) one-shot during this container's lifetime.
+set -eu
+s6-svc -O .
+[[ ${QUARTZ_PARITY_RUN:-} =~ ^[a-zA-Z0-9_-]{1,64}$ ]] || exit 0
+exec s6-setuidgid node nice -n 19 ionice -t -c 3 /opt/obsidian-web/scripts/verify-quartz-on-web.sh "$QUARTZ_PARITY_RUN"
