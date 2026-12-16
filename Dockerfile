@@ -22,7 +22,17 @@ RUN git init -q /opt/quartz && \
 # Apply to the locked plugin distributions as well as Quartz itself. Fail the image
 # build on drift rather than silently running stock or a partially patched tree.
 COPY patches/*.patch /tmp/quartz-patches/
-RUN cd /opt/quartz && git apply /tmp/quartz-patches/*.patch
+# Preserve only the stock originals of patched files for the opt-in parity check.
+# New/deleted/renamed paths require updating how the stock tree is reconstructed.
+RUN cd /opt/quartz && \
+  git apply --numstat /tmp/quartz-patches/*.patch > /tmp/patch-paths && \
+  mkdir /opt/quartz-stock-originals && \
+  while read -r added removed path; do \
+    test "$added" != - && test "$removed" != - && test -f "$path" && \
+    cp --parents "$path" /opt/quartz-stock-originals/ || exit 1; \
+  done < /tmp/patch-paths && \
+  git apply /tmp/quartz-patches/*.patch && \
+  while read -r added removed path; do test -f "$path" || exit 1; done < /tmp/patch-paths
 
 # obsidian-headless, pagefind and the two font packages, pinned by package.json + lockfile.
 WORKDIR /opt/obsidian-web
@@ -37,7 +47,7 @@ ARG S6_NOARCH_SHA256=42e038a9a00fc0fef70bf0bc42f625a9c14f8ecdfe77d4ad93281edf717
 ARG S6_X86_64_SHA256=8bcbc2cada58426f976b159dcc4e06cbb1454d5f39252b3bb0c778ccf71c9435
 
 RUN apt-get update && \
-  apt-get install --yes --no-install-recommends ca-certificates curl xz-utils nginx-light procps rsync && \
+  apt-get install --yes --no-install-recommends ca-certificates curl xz-utils nginx-light procps rsync util-linux && \
   rm -rf /var/lib/apt/lists/* && \
   cd /tmp && \
   curl -fsSLO "https://github.com/just-containers/s6-overlay/releases/download/v${S6_OVERLAY_VERSION}/s6-overlay-noarch.tar.xz" && \
@@ -49,6 +59,7 @@ RUN apt-get update && \
   rm -f s6-overlay-*.tar.xz
 
 COPY --from=build --chown=node:node /opt/quartz /opt/quartz
+COPY --from=build /opt/quartz-stock-originals /opt/quartz-stock-originals
 COPY --from=build --chown=node:node /opt/obsidian-web/node_modules /opt/obsidian-web/node_modules
 RUN ln -s /opt/obsidian-web/node_modules/.bin/ob /usr/local/bin/ob
 
