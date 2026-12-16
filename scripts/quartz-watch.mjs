@@ -4,9 +4,9 @@ import { spawn } from "node:child_process"
 import { createInterface } from "node:readline"
 import { setTimeout as delay } from "node:timers/promises"
 
-export function startQuartz({ cwd, content, output, concurrency, log }) {
+export function startQuartz({ cwd, content, output, concurrency, profile, log, logProfile }) {
   const child = spawn("node", ["quartz/bootstrap-cli.mjs", "build", "--watch", "-d", content,
-    "-o", output, "--concurrency", concurrency], {
+    "-o", output, "--concurrency", concurrency, ...(profile ? ["--verbose"] : [])], {
     cwd, stdio: ["ignore", "pipe", "pipe"],
     env: { ...process.env, NO_COLOR: "1", CHOKIDAR_USEPOLLING: "1", CHOKIDAR_INTERVAL: "1000" },
   })
@@ -16,6 +16,7 @@ export function startQuartz({ cwd, content, output, concurrency, log }) {
   let started = 0
   let changedAt = Date.now()
   let failure
+  let rebuild
   const done = new Promise((resolve) => child.once("close", (code) => {
     failure ??= new Error(`Quartz watcher exited (${code})`)
     resolve()
@@ -23,15 +24,41 @@ export function startQuartz({ cwd, content, output, concurrency, log }) {
   child.once("error", (error) => { failure = error })
   for (const stream of [child.stdout, child.stderr]) {
     createInterface({ input: stream }).on("line", (line) => {
+      // Stock Quartz only reports each file *after* it was emitted. Record
+      // offsets rather than calling these exact per-emitter runtimes.
+      const emitted = /^\[emit:([^\]]+)\]/.exec(line)
+      if (profile && emitted) {
+        if (rebuild) {
+          const at = Math.round(performance.now() - rebuild.at)
+          const emitter = emitted[1]
+          const stats = rebuild.emitters.get(emitter) ?? { firstMs: at, lastMs: at, files: 0 }
+          stats.lastMs = at
+          stats.files++
+          rebuild.emitters.set(emitter, stats)
+        }
+        return // No per-file paths or synchronous writes for the verbose emit trace.
+      }
       log(line)
       if (/^Watching .+ content files .* using polling \(ready\)/.test(line)) ready = true
       if (line.startsWith("Detected change, rebuilding")) {
         busy = true
         started++
+        if (profile) rebuild = { at: performance.now(), emitters: new Map() }
+      }
+      if (rebuild && /^Parsed \d+ Markdown files in /.test(line)) {
+        rebuild.parseDoneMs = Math.round(performance.now() - rebuild.at)
       }
       if (line.startsWith("Done rebuilding in")) {
         completed++
         busy = false
+        if (rebuild) {
+          logProfile({
+            rebuildMs: Math.round(performance.now() - rebuild.at),
+            parseDoneMs: rebuild.parseDoneMs,
+            emitters: Object.fromEntries(rebuild.emitters),
+          })
+          rebuild = undefined
+        }
       }
       if (line.includes("Rebuild failed:") || line.includes("doing a hard rebuild")) failure = new Error(line)
       if (ready || busy) changedAt = Date.now()

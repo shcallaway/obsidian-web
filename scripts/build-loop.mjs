@@ -29,6 +29,7 @@ if (!SITE_HOST) {
 const INTERVAL = Number(env("BUILD_INTERVAL_SECONDS", "10")) * 1000
 const BUILD_TIMEOUT = Number(env("BUILD_TIMEOUT_SECONDS", "900")) * 1000
 const CONCURRENCY = env("QUARTZ_CONCURRENCY", "2")
+const PROFILE_QUARTZ = env("QUARTZ_PROFILE", "1") === "1"
 const RETRY_INTERVAL = 60_000
 // A batch the watcher never starts rebuilding for, or never finishes, falls back to a clean build.
 const NO_REBUILD_GRACE = 60_000
@@ -324,6 +325,7 @@ async function fullBuild(fp, rev, reason) {
     const buildLog = join(WORK, "build.log")
     writeFileSync(buildLog, "")
     quartz = startQuartz({ cwd: QUARTZ, content, output, concurrency: CONCURRENCY,
+      profile: PROFILE_QUARTZ, logProfile: (profile) => log("info", "quartz_profile", profile),
       log: (line) => {
         appendFileSync(buildLog, `${line}\n`)
         // Surface the watcher's rebuild timing and errors in the service log.
