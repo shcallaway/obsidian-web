@@ -11,7 +11,7 @@ index ccb8ebc..5e851a0 100644
          const dotIdx = transcludeTarget.lastIndexOf(".")
          const slashIdx = transcludeTarget.lastIndexOf("/")
 diff --git a/quartz/plugins/pageTypes/dispatcher.ts b/quartz/plugins/pageTypes/dispatcher.ts
-index 42a6481..5148f71 100644
+index 42a6481..ee63fb7 100644
 --- a/quartz/plugins/pageTypes/dispatcher.ts
 +++ b/quartz/plugins/pageTypes/dispatcher.ts
 @@ -1,4 +1,4 @@
@@ -68,7 +68,7 @@ index 42a6481..5148f71 100644
        const htmlAst = fromHtml(htmlString, { fragment: true }) as HtmlRoot
        ve.vfile.data.htmlAst = htmlAst
      } catch {
-@@ -354,184 +351,131 @@ function populateVirtualPageHtmlAst(
+@@ -354,184 +351,137 @@ function populateVirtualPageHtmlAst(
    return virtualEntries.filter((ve) => !failed.has(ve))
  }
  
@@ -77,7 +77,7 @@ index 42a6481..5148f71 100644
 +interface PageState {
 +  digest: string
 +  inputs?: {
-+    data: FileData
++    data: FileData | string
 +    chrome: string
 +    embeds: Map<FullSlug, InputToken>
 +  }
@@ -193,8 +193,8 @@ index 42a6481..5148f71 100644
 +    const first = new Map<FullSlug, InputToken>()
 +    const last = new Map<FullSlug, InputToken>()
 +    const virtualTokens = new Map(virtual.map((entry) => [entry.vfile.data,
-+      JSON.stringify([entry.vfile.data.frontmatter?.title,
-+        entry.fileBacked && entry.vfile.data.htmlAst ? toHtml(entry.vfile.data.htmlAst) : entry.bodyHtml])]))
++      createHash("sha256").update(JSON.stringify([entry.vfile.data.frontmatter?.title,
++        entry.fileBacked && entry.vfile.data.htmlAst ? toHtml(entry.vfile.data.htmlAst) : entry.bodyHtml])).digest("hex")]))
 +    for (const file of all) {
 +      if (!file.slug) continue
 +      const token = virtualTokens.get(file) ?? file
@@ -251,12 +251,12 @@ index 42a6481..5148f71 100644
 +      seen.add(file.slug)
 +    }
 +    async function emit(slug: FullSlug, tree: ProcessedContent[0], data: FileData,
-+      layout: FullPageLayout, note: boolean) {
++      layout: FullPageLayout, key?: FileData | string) {
 +      const before = previous && previous.get(slug)
 +      const force = duplicates.has(slug) || (data.relativePath && changed.has(data.relativePath))
 +      // This opt-in fast path is for obsidian-web's known layout. Other Quartz
 +      // configurations can still compare output bytes without skipping a render.
-+      const track = note && process.env.QUARTZ_TRACK_NOTE_DEPENDENCIES === "1"
++      const track = ctx.argv.watch && key !== undefined && process.env.QUARTZ_TRACK_NOTE_DEPENDENCIES === "1"
 +      const chrome = track ? JSON.stringify([
 +        data.frontmatter?.title,
 +        ctx.trie?.ancestryChain((data.relativePath ? slugifyFilePath(data.relativePath) : slug).split("/"))
@@ -264,7 +264,7 @@ index 42a6481..5148f71 100644
 +        backlinks.get(simplifySlug(slug)),
 +      ]) : ""
 +      const dynamic = Array.isArray(data.basesBlocks) && data.basesBlocks.length > 0
-+      if (!force && !dynamic && before?.inputs?.data === data && before.inputs.chrome === chrome &&
++      if (!force && !dynamic && before?.inputs && before.inputs.data === key && before.inputs.chrome === chrome &&
 +        [...before.inputs.embeds].every(([target, token]) => embed(target) === token)) {
 +        current.set(slug, before)
 +        return
@@ -323,7 +323,7 @@ index 42a6481..5148f71 100644
 +        delete ctx.onTransclude
        }
 +      const digest = ctx.argv.watch ? createHash("sha256").update(html).digest("hex") : ""
-+      current.set(slug, { digest, inputs: track ? { data, chrome, embeds } : undefined })
++      current.set(slug, { digest, inputs: track ? { data: key!, chrome, embeds } : undefined })
 +      // A directly changed note must be written even if byte-identical: the
 +      // publisher verifies its mtime before moving the serving symlink.
 +      if (force || before?.digest !== digest) return write({ ctx, slug, ext: ".html", content: html })
@@ -333,11 +333,17 @@ index 42a6481..5148f71 100644
 +      const pt = pageTypes.find((pt) => pt.match({ slug, fileData: file.data, cfg }))
 +      if (!pt) continue
 +      const output = await emit(slug, tree, file.data, resolveLayout(pt, defaults, byPageType),
-+        pt.layout === "content")
++        pt.layout === "content" ? file.data : undefined)
 +      if (output) yield output
 +    }
 +    for (const entry of entries) {
-+      const output = await emit(entry.vpSlug, entry.tree, entry.vfile.data, entry.layout, false)
++      // A generated listing's first-pass Body is exactly what the configured
++      // FolderPage/TagPage contributes. Other virtual types may use arbitrary
++      // context and are rendered in full before comparing output bytes.
++      const listing = !entry.fileBacked && entry.bodyHtml !== undefined &&
++        (entry.vpSlug.startsWith("tags/") || entry.vpSlug.endsWith("/index"))
++      const output = await emit(entry.vpSlug, entry.tree, entry.vfile.data, entry.layout,
++        listing ? virtualTokens.get(entry.vfile.data) : undefined)
 +      if (output) yield output
 +    }
 +    for (const slug of previous ? previous.keys() : []) {

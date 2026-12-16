@@ -160,3 +160,15 @@ index 74546f3..d7e0825 100644
 +    watchLinkTargets: string[]
 +  }
 +}
+diff --git a/quartz/processors/parse.ts b/quartz/processors/parse.ts
+index 51db88b..9565e6c 100644
+--- a/quartz/processors/parse.ts
++++ b/quartz/processors/parse.ts
+@@ -211,6 +211,7 @@ export async function parseMarkdown(ctx: BuildCtx, fps: FilePath[]): Promise<Pro
+       argv: ctx.argv,
+       allSlugs: ctx.allSlugs,
+       allFiles: ctx.allFiles,
++      permalinks: ctx.permalinks,
+       incremental: ctx.incremental,
+       virtualPages: [],
+     }
