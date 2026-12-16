@@ -17,6 +17,7 @@ const temp = await mkdtemp(join(tmpdir(), "quartz-verify-"))
 const cold = join(temp, "cold")
 const live = join(temp, "watch")
 const fresh = join(temp, "fresh")
+const baseline = join(temp, "patched-baseline")
 const probe = `quartz-parity-${randomUUID()}`
 const note = join(content, "Hermes", probe, `${probe}.md`)
 const concurrency = "2"
@@ -52,16 +53,39 @@ async function manifest(dir, normalize) {
   return files
 }
 
+// Fixed buckets only: no vault-derived filenames, URLs, hashes or HTML in logs.
+async function outputKind(dir, path) {
+  if (path === "static/contentIndex.json") return "contentIndex"
+  if (!path.endsWith(".html")) return "asset"
+  const html = await readFile(join(dir, path), "utf8")
+  if (/<meta\s[^>]*http-equiv=["']refresh["']/i.test(html)) return "redirect"
+  if (path.startsWith("tags/")) return "tagHtml"
+  if (path.endsWith("/index.html") || path === "index.html") return "indexHtml"
+  return "otherHtml"
+}
+
 async function compare(label, a, b, normalize = false) {
   const [left, right] = await Promise.all([manifest(a, normalize), manifest(b, normalize)])
   let missing = 0, extra = 0, different = 0
+  const mismatches = {}
+  const count = (key) => { mismatches[key] = (mismatches[key] ?? 0) + 1 }
   for (const [path, hash] of left) {
-    if (!right.has(path)) missing++
-    else if (right.get(path) !== hash) different++
+    if (!right.has(path)) {
+      missing++
+      count(`missing:${await outputKind(a, path)}`)
+    } else if (right.get(path) !== hash) {
+      different++
+      const [from, to] = await Promise.all([outputKind(a, path), outputKind(b, path)])
+      count(`different:${from}->${to}`)
+    }
   }
-  for (const path of right.keys()) if (!left.has(path)) extra++
-  console.log(JSON.stringify({ label, files: left.size, missing, extra, different }))
-  if (missing || extra || different) throw new Error(`${label} does not match`)
+  for (const path of right.keys()) {
+    if (left.has(path)) continue
+    extra++
+    count(`extra:${await outputKind(b, path)}`)
+  }
+  console.log(JSON.stringify({ label, files: left.size, missing, extra, different, mismatches }))
+  return missing === 0 && extra === 0 && different === 0
 }
 
 try {
@@ -72,7 +96,15 @@ try {
       console.log(JSON.stringify({ rebuildMs, parseDoneMs, writes }))
     } })
   await watcher.settle(null, timeout)
-  await compare("stock full vs patched startup", cold, live, true)
+  let matches = await compare("stock full vs patched startup", cold, live, true)
+  if (!matches) {
+    // Isolate differences introduced by watch startup from changes to full emit.
+    await build(patched, baseline)
+    await compare("stock full vs patched full", cold, baseline, true)
+    await compare("patched full vs patched startup", baseline, live)
+    await rm(baseline, { recursive: true, force: true })
+  }
+  await rm(cold, { recursive: true, force: true })
   await mkdir(dirname(note), { recursive: true })
   const text = (title, tag, alias, body) => `---\ntitle: ${title}\ntags: [${tag}]\naliases: [${alias}]\n---\n${body}\n`
   const initialTag = `${probe}/initial`, initialAlias = `${probe}-alias`
@@ -87,9 +119,11 @@ try {
     const start = performance.now()
     await watcher.settle(generation, timeout)
     console.log(JSON.stringify({ label, localSettleMs: Math.round(performance.now() - start) }))
+    await rm(fresh, { recursive: true, force: true })
     await build(patched, fresh)
-    await compare(`${label}: watch vs fresh`, live, fresh)
+    if (!(await compare(`${label}: watch vs fresh`, live, fresh))) matches = false
   }
+  if (!matches) throw new Error("Quartz parity failed; see aggregate results")
 } finally {
   await watcher?.close()
   if (created) {

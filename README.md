@@ -61,9 +61,12 @@ and Node 22 for both builds. `scripts/verify-quartz-publish.mjs` takes a disposa
 snapshot copy and the two prepared checkouts, runs one stock full build and a patched
 watch startup, then compares incremental against a fresh patched build after creation,
 body edit, title/tag/alias edit, and deletion. It prints aggregate file and mismatch
-counts. The cold comparison normalizes only the Explorer's generated ID pair; patched
-incrementals must be byte-identical to the fresh patched builds. Run with `--help` for
-arguments. Check live separately from an authorized tailnet client: require HTML
+counts and fixed output categories, without exposing paths. If startup differs,
+an additional patched full build distinguishes startup from full-emit differences.
+The verifier still runs all four watch scenarios on a byte mismatch and exits
+nonzero at the end. The cold comparison normalizes only the Explorer's generated
+ID pair; patched incrementals must be byte-identical to the fresh patched builds.
+Run with `--help` for arguments. Check live separately from an authorized tailnet client: require HTML
 sentinel plus the exact index key on create/edit, then 404 plus no index key on delete.
 
 ### Verify inside Railway `web` (operator only)
