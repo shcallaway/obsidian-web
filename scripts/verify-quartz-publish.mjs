@@ -23,17 +23,20 @@ const note = join(content, "Hermes", probe, `${probe}.md`)
 const concurrency = "2"
 const timeout = 15 * 60_000
 process.env.QUARTZ_TRACK_NOTE_DEPENDENCIES = "1"
-// Compare renders at the same instant. Stock plugins can put the build time in
-// HTML (e.g. an invalid frontmatter date falls back to new Date()). Give all
-// verifier child processes and parser workers the same constructor default,
-// without changing explicit dates, Date.now(), timers, or the production build.
+// Give the pinned date transformer's build-time fallbacks the same input in
+// each comparison. Scope the hook to this module: Chokidar also uses new Date()
+// for elapsed time, so freezing the global clock breaks real watch behavior.
 const renderClock = `
-const instant = ${Date.now()};
-globalThis.Date = new Proxy(Date, {
-  construct(target, args, newTarget) {
-    return Reflect.construct(target, args.length ? args : [instant], newTarget);
-  },
-  apply(target) { return new target(instant).toString(); }
+import { registerHooks } from "node:module";
+registerHooks({
+  load(url, context, nextLoad) {
+    const result = nextLoad(url, context);
+    if (!new URL(url).pathname.endsWith("/node_modules/@quartz-community/created-modified-date/dist/index.js")) return result;
+    const source = result.source.toString();
+    const fallback = "/* @__PURE__ */ new Date()";
+    if (source.split(fallback).length !== 3) throw new Error("Quartz date fallback changed; recheck parity hook");
+    return { ...result, source: source.replaceAll(fallback, "new Date(${Date.now()})") };
+  }
 });`
 process.env.NODE_OPTIONS = `${process.env.NODE_OPTIONS ?? ""} --import=data:text/javascript,${encodeURIComponent(renderClock)}`.trim()
 let watcher
