@@ -61,7 +61,10 @@ and Node 22 for both builds. `scripts/verify-quartz-publish.mjs` takes a disposa
 snapshot copy and the two prepared checkouts, runs one stock full build and a patched
 watch startup, then compares incremental against a fresh patched build after creation,
 body edit, title/tag/alias edit, and deletion. It prints aggregate file and mismatch
-counts and fixed output categories, without exposing paths. If startup differs,
+counts and fixed output categories, without exposing paths. All verifier builds
+share one render instant so that stock fallback dates that use the build clock
+(e.g. malformed frontmatter dates) don't vary between builds. File mtimes,
+explicit dates and measured timings are unchanged. If startup differs,
 an additional patched full build distinguishes startup from full-emit differences.
 The verifier still runs all four watch scenarios on a byte mismatch and exits
 nonzero at the end. The cold comparison normalizes only the Explorer's generated

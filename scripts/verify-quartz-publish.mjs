@@ -23,6 +23,19 @@ const note = join(content, "Hermes", probe, `${probe}.md`)
 const concurrency = "2"
 const timeout = 15 * 60_000
 process.env.QUARTZ_TRACK_NOTE_DEPENDENCIES = "1"
+// Compare renders at the same instant. Stock plugins can put the build time in
+// HTML (e.g. an invalid frontmatter date falls back to new Date()). Give all
+// verifier child processes and parser workers the same constructor default,
+// without changing explicit dates, Date.now(), timers, or the production build.
+const renderClock = `
+const instant = ${Date.now()};
+globalThis.Date = new Proxy(Date, {
+  construct(target, args, newTarget) {
+    return Reflect.construct(target, args.length ? args : [instant], newTarget);
+  },
+  apply(target) { return new target(instant).toString(); }
+});`
+process.env.NODE_OPTIONS = `${process.env.NODE_OPTIONS ?? ""} --import=data:text/javascript,${encodeURIComponent(renderClock)}`.trim()
 let watcher
 let created = false
 
