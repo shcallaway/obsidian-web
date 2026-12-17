@@ -11,7 +11,7 @@ index ccb8ebc..5e851a0 100644
          const dotIdx = transcludeTarget.lastIndexOf(".")
          const slashIdx = transcludeTarget.lastIndexOf("/")
 diff --git a/quartz/plugins/pageTypes/dispatcher.ts b/quartz/plugins/pageTypes/dispatcher.ts
-index 42a6481..6af2f36 100644
+index 42a6481..17c0e4d 100644
 --- a/quartz/plugins/pageTypes/dispatcher.ts
 +++ b/quartz/plugins/pageTypes/dispatcher.ts
 @@ -1,4 +1,4 @@
@@ -56,19 +56,57 @@ index 42a6481..6af2f36 100644
     * `.base` or `.canvas` file): the page stands for a file and belongs in the folder hierarchy.
     */
    fileBacked: boolean
-+  bodyHtml?: string
++  bodyToken?: string
  }
  
  /**
-@@ -336,6 +332,7 @@ function populateVirtualPageHtmlAst(
+@@ -313,17 +309,24 @@ export function processVirtualPageHtml(
+  * virtual page's content, then run `virtualPageHtmlPlugins` on it (pages that stand for files).
+  * Returns the entries to emit: those whose processing failed are removed from `ctx.virtualPages`.
+  */
++type ListingBody = { key: string; ast: HtmlRoot; token: string }
++type ListingComponent = QuartzComponent & {
++  listingKey?: (props: QuartzComponentProps) => string | undefined
++}
++
+ function populateVirtualPageHtmlAst(
+   virtualEntries: VirtualEntry[],
+   ctx: BuildCtx,
+   allFiles: ProcessedContent[1]["data"][],
+   resources: StaticResources,
+   content: ProcessedContent[],
++  priorListings?: Map<FullSlug, ListingBody>,
++  nextListings?: Map<FullSlug, ListingBody>,
+ ): VirtualEntry[] {
+   const cfg = ctx.cfg.configuration
+   const failed = new Set<VirtualEntry>()
+   for (const ve of virtualEntries) {
+-    const BodyComponent = ve.layout.pageBody
++    const BodyComponent = ve.layout.pageBody as ListingComponent
+     const externalResources = pageResources(pathToRoot(ve.vpSlug), resources, ctx)
+     const componentData: QuartzComponentProps = {
+       ctx,
+@@ -335,9 +338,16 @@ function populateVirtualPageHtmlAst(
+       allFiles,
      }
      try {
-       const htmlString = render(BodyComponent(componentData))
-+      ve.bodyHtml = htmlString
-       const htmlAst = fromHtml(htmlString, { fragment: true }) as HtmlRoot
-       ve.vfile.data.htmlAst = htmlAst
+-      const htmlString = render(BodyComponent(componentData))
+-      const htmlAst = fromHtml(htmlString, { fragment: true }) as HtmlRoot
+-      ve.vfile.data.htmlAst = htmlAst
++      const key = nextListings && !ve.fileBacked ? BodyComponent.listingKey?.(componentData) : undefined
++      let body = key !== undefined ? priorListings?.get(ve.vpSlug) : undefined
++      if (!body || body.key !== key) {
++        const html = render(BodyComponent(componentData))
++        const ast = fromHtml(html, { fragment: true }) as HtmlRoot
++        body = { key: key ?? "", ast, token: createHash("sha256").update(html).digest("hex") }
++      }
++      ve.bodyToken = body.token
++      ve.vfile.data.htmlAst = body.ast
++      if (key !== undefined) nextListings!.set(ve.vpSlug, body)
      } catch {
-@@ -354,184 +351,149 @@ function populateVirtualPageHtmlAst(
+       // Body rendering failed — leave htmlAst empty so transclusion falls
+       // back to the default title-only display.
+@@ -354,184 +364,154 @@ function populateVirtualPageHtmlAst(
    return virtualEntries.filter((ve) => !failed.has(ve))
  }
  
@@ -171,6 +209,7 @@ index 42a6481..6af2f36 100644
 -          treeTransforms,
 -        )
 +  const history = new WeakMap<BuildCtx, Map<FullSlug, PageState>>()
++  const listings = new WeakMap<BuildCtx, Map<FullSlug, ListingBody>>()
 +
 +  async function* dispatch(
 +    ctx: BuildCtx,
@@ -192,7 +231,10 @@ index 42a6481..6af2f36 100644
 +    ctx.trie = folderTrie(allFiles, virtual)
 +    const all = [...allFiles, ...virtual.map((entry) => entry.vfile.data)]
 +    const preparing = timing ? performance.now() : 0
-+    const entries = populateVirtualPageHtmlAst(virtual, ctx, all, resources, content)
++    const nextListings = ctx.argv.watch && process.env.QUARTZ_TRACK_NOTE_DEPENDENCIES === "1"
++      ? new Map<FullSlug, ListingBody>() : undefined
++    const entries = populateVirtualPageHtmlAst(virtual, ctx, all, resources, content,
++      changeEvents ? listings.get(ctx) : undefined, nextListings)
 +    const prepared = timing ? performance.now() : 0
 +    const current = new Map<FullSlug, PageState>()
 +    const changed = new Set(changeEvents?.flatMap((event) => event.file?.data.relativePath ?? []) ?? [])
@@ -200,7 +242,7 @@ index 42a6481..6af2f36 100644
 +    const last = new Map<FullSlug, InputToken>()
 +    const virtualTokens = new Map(virtual.map((entry) => [entry.vfile.data,
 +      createHash("sha256").update(JSON.stringify([entry.vfile.data.frontmatter?.title,
-+        entry.fileBacked && entry.vfile.data.htmlAst ? toHtml(entry.vfile.data.htmlAst) : entry.bodyHtml])).digest("hex")]))
++        entry.fileBacked && entry.vfile.data.htmlAst ? toHtml(entry.vfile.data.htmlAst) : entry.bodyToken])).digest("hex")]))
 +    for (const file of all) {
 +      if (!file.slug) continue
 +      const token = virtualTokens.get(file) ?? file
@@ -352,7 +394,7 @@ index 42a6481..6af2f36 100644
 +      // A generated listing's first-pass Body is exactly what the configured
 +      // FolderPage/TagPage contributes. Other virtual types may use arbitrary
 +      // context and are rendered in full before comparing output bytes.
-+      const listing = !entry.fileBacked && entry.bodyHtml !== undefined &&
++      const listing = !entry.fileBacked && entry.bodyToken !== undefined &&
 +        (entry.vpSlug.startsWith("tags/") || entry.vpSlug.endsWith("/index"))
 +      const output = await emit(entry.vpSlug, entry.tree, entry.vfile.data, entry.layout,
 +        listing ? virtualTokens.get(entry.vfile.data) : undefined)
@@ -363,6 +405,7 @@ index 42a6481..6af2f36 100644
 +      await fs.promises.rm(pageOutputPath(ctx.argv.output, "" as FilePath, slug), { force: true })
 +    }
 +    if (ctx.argv.watch) history.set(ctx, current)
++    if (nextListings) listings.set(ctx, nextListings)
 +  }
  
 -      // Phase 3: Emit virtual pages
