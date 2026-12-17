@@ -1,11 +1,12 @@
 // Operator verification against a disposable, private corpus. Never prints note paths or bodies.
 import { spawn } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
-import { mkdir, mkdtemp, readdir, readFile, rm, rmdir, writeFile } from "node:fs/promises"
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, rmdir, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { dirname, join, relative, resolve } from "node:path"
 import { startQuartz } from "./quartz-watch.mjs"
+import { snapshotDelta } from "./snapshot-delta.mjs"
 
 const args = process.argv.slice(2)
 if (args.includes("--help") || args.length !== 3) {
@@ -21,6 +22,7 @@ const fresh = join(temp, "fresh")
 const baseline = join(temp, "patched-baseline")
 const probe = `quartz-parity-${randomUUID()}`
 const note = join(content, "Hermes", probe, `${probe}.md`)
+const asset = join(dirname(note), `${probe}.txt`)
 const concurrency = "2"
 const timeout = 15 * 60_000
 process.env.QUARTZ_TRACK_NOTE_DEPENDENCIES = "1"
@@ -231,6 +233,9 @@ try {
   await rm(cold, { recursive: true, force: true })
   const startup = await manifest(live, false)
   const seen = new Set()
+  let published = join(temp, "published-startup")
+  await cp(live, published, { recursive: true })
+  let publishedManifest = startup
   await mkdir(dirname(note), { recursive: true })
   const text = (title, tag, alias, body) => `---\ntitle: ${title}\ntags: [${tag}]\naliases: [${alias}]\n---\n${body}\n`
   const initialTag = `${probe}/initial`, initialAlias = `${probe}-alias`
@@ -241,14 +246,25 @@ try {
     ["delete", () => rm(note)],
   ]) {
     await mutate()
+    const type = label === "create" ? "add" : label === "delete" ? "delete" : "change"
+    if (type === "delete") await rm(asset)
+    else await writeFile(asset, label, { flag: type === "add" ? "wx" : "w" })
     const start = performance.now()
-    const id = watcher.submit([{ path: relative(content, note),
-      type: label === "create" ? "add" : label === "delete" ? "delete" : "change" }])
+    const id = watcher.submit([note, asset].map((file) => ({ path: relative(content, file), type })))
     await watcher.settle(id, timeout)
     console.log(JSON.stringify({ label, localSettleMs: Math.round(performance.now() - start) }))
+    const candidate = join(temp, `published-${label}`)
+    await snapshotDelta(published, candidate, live, watcher.outputChanges(id), { timeout })
+    const unchanged = await manifest(published, false)
+    if (unchanged.size !== publishedManifest.size || [...unchanged].some(([key, hash]) => publishedManifest.get(key) !== hash)) {
+      throw new Error("Building a snapshot changed the previous publication")
+    }
+    await rm(published, { recursive: true, force: true })
+    published = candidate
+    publishedManifest = await manifest(candidate, false)
     await rm(fresh, { recursive: true, force: true })
     await build(patched, fresh)
-    const result = await compare(`${label}: watch vs fresh`, live, fresh,
+    const result = await compare(`${label}: watch snapshot vs fresh`, candidate, fresh,
       { startup, seen, coldDifferences: coldComparison.differingPaths })
     if (!result.matches) matches = false
   }
@@ -257,6 +273,7 @@ try {
   await watcher?.close()
   if (created) {
     await rm(note, { force: true })
+    await rm(asset, { force: true })
     await rmdir(dirname(note))
   }
   await rm(temp, { recursive: true, force: true })

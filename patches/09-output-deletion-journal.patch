@@ -1,0 +1,20 @@
+diff --git a/quartz/plugins/emitters/assets.ts b/quartz/plugins/emitters/assets.ts
+index 105fe9c..6b62ac1 100644
+--- a/quartz/plugins/emitters/assets.ts
++++ b/quartz/plugins/emitters/assets.ts
+@@ -163,6 +163,7 @@ export const Assets: QuartzEmitterPlugin = () => {
+             yield copyFile(ctx.argv, fp)
+           } else {
+             await fs.promises.rm(dest, { force: true })
++            ctx.recordOutputChange?.(dest)
+           }
+         }
+         return
+@@ -194,6 +195,7 @@ export const Assets: QuartzEmitterPlugin = () => {
+           const name = slugifyFilePath(changeEvent.path)
+           const dest = joinSegments(ctx.argv.output, name) as FilePath
+           await fs.promises.rm(dest, { force: true })
++          ctx.recordOutputChange?.(dest)
+         }
+       }
+     },

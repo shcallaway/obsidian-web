@@ -9,7 +9,7 @@
    const fullSlug = file.data.slug;
    const ogSlug = simplifySlug(fullSlug);
    const ownSlug = normalizeForComparison(fullSlug);
-@@ -166,54 +166,48 @@
+@@ -166,54 +166,50 @@
        );
        continue;
      }
@@ -59,7 +59,9 @@
 +    }
 +    for (const slug of previous?.keys() ?? []) {
 +      if (current.has(slug) || pagePaths.has(slug)) continue;
-+      await fs.rm(path.join(ctx.argv.output, slug + ".html"), { force: true });
++      const output = path.join(ctx.argv.output, slug + ".html");
++      await fs.rm(output, { force: true });
++      ctx.recordOutputChange?.(output);
 +    }
 +    if (ctx.argv.watch) previousByContext.set(ctx, current);
 +  }

@@ -12,6 +12,7 @@ export function startQuartz({ cwd, content, output, concurrency, profile, log, l
   })
   let ready = false
   let completed = 0
+  let outputs = []
   let submitted = 0
   let failure
   let rebuild
@@ -30,8 +31,11 @@ export function startQuartz({ cwd, content, output, concurrency, profile, log, l
       failure ??= new Error("Unexpected Quartz batch acknowledgment")
       return
     }
-    if (message.type === "batch-complete") completed = message.id
-    else failure ??= new Error(message.error ?? "Unexpected Quartz batch response")
+    if (message.type === "batch-complete" && Array.isArray(message.outputs) &&
+        message.outputs.every((path) => typeof path === "string")) {
+      completed = message.id
+      outputs = message.outputs
+    } else failure ??= new Error(message.error ?? "Unexpected Quartz batch response")
   })
   for (const stream of [child.stdout, child.stderr]) {
     createInterface({ input: stream }).on("line", (line) => {
@@ -89,6 +93,12 @@ export function startQuartz({ cwd, content, output, concurrency, profile, log, l
       return id
     },
     complete: (id) => !failure && ready && completed === id,
+    outputChanges(id) {
+      if (failure || !ready || completed !== id || submitted !== id) {
+        throw new Error("Quartz has not completed this batch")
+      }
+      return outputs
+    },
     async settle(id, timeout) {
       const deadline = Date.now() + timeout
       while (Date.now() < deadline) {
