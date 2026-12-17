@@ -61,7 +61,7 @@ async function manifest(dir, normalize) {
       if (!entry.isFile()) continue
       let bytes = await readFile(join(dir, file))
       if (normalize && file.endsWith(".html")) {
-        bytes = bytes.toString().replace(/(aria-controls="explorer-|id="explorer-)\d+(?=")/g, (_, prefix) => `${prefix}0`)
+        bytes = normalizeGeneratedIds(bytes.toString())
       }
       files.set(file, createHash("sha256").update(bytes).digest("hex"))
     }
@@ -83,10 +83,22 @@ async function outputKind(dir, path) {
 
 const explorer = /(aria-controls="explorer-|id="explorer-)\d+(?=")/g
 const normalizeExplorer = (html) => html.replace(explorer, (_, prefix) => `${prefix}0`)
+const normalizeGeneratedIds = (html) => normalizeExplorer(html)
+  .replace(/(<button\b[^>]*class="(?:collapsed )?toc-header"[^>]*aria-controls="toc-)\d+(?=")/g, (_, prefix) => `${prefix}0`)
+  .replace(/(<ul\b[^>]*class="(?:collapsed )?toc-content overflow"[^>]*id="toc-)\d+(?=")/g, (_, prefix) => `${prefix}0`)
 
 // Use Quartz's locked HTML parser only for mismatches, never for equality. Report
 // only allowlisted rendering regions at the byte-diff boundaries, never snippets.
 let parseHtml
+// Several community plugins render unmarked elements; the renderer does not
+// wrap them in data-quartz-component. Only use known layout/component classes.
+const componentRegions = new Map([
+  ["backlinks", "backlinks"], ["breadcrumbs", "breadcrumbs"], ["breadcrumb-container", "breadcrumbs"],
+  ["content-meta", "contentMeta"], ["toc", "toc"], ["graph", "graph"], ["explorer", "explorer"],
+  ["sidebar", "sidebar"], ["page-header", "pageHeader"], ["center", "main"],
+])
+const diagnosticTags = new Set(["html", "body", "div", "ul", "li", "a", "p", "span", "button", "aside",
+  "footer", "header", "main", "nav", "script", "style", "time", "table", "details", "summary"])
 function renderRegions(a, b) {
   parseHtml ??= createRequire(join(patched, "package.json"))("parse5").parse
   let start = 0, suffix = 0
@@ -110,6 +122,9 @@ function renderRegions(a, b) {
       else if (attrs.some(({ name }) => name === "data-rehype-pretty-code-figure")) region = "highlightedCode"
       else if (node.tagName === "pre") region = "codeBlock"
       else if (node.tagName === "article") region = "article"
+      else if (region === "page" || region === "main" || region === "sidebar") {
+        region = cls.map((name) => componentRegions.get(name)).find(Boolean) ?? region
+      }
       for (const child of node.childNodes ?? []) {
         const match = at(child, offset, region)
         if (match) return match
@@ -117,9 +132,11 @@ function renderRegions(a, b) {
       const attr = ["href", "src", "class", "style", "id", "datetime", "data-token-type"]
         .find((name) => loc?.attrs?.[name]?.startOffset <= offset && offset < loc.attrs[name].endOffset)
       if (attr) return `${region}:${attr}`
-      if (region === "page" && ["aside", "footer", "header", "nav", "script", "style", "time"].includes(node.tagName)) {
-        return `${region}:${node.tagName}`
+      if (diagnosticTags.has(node.tagName)) {
+        const part = loc?.startTag?.endOffset > offset ? "open" : loc?.endTag?.startOffset <= offset ? "close" : "body"
+        return `${region}:${node.tagName}:${part}`
       }
+      if (node.nodeName === "#text" && loc) return `${region}:text`
       return region
     }
     const end = html.length - suffix
@@ -168,8 +185,8 @@ async function compare(label, a, b, { normalize = false, startup, seen, coldDiff
         const [before, after] = await Promise.all([readFile(join(a, path), "utf8"), readFile(join(b, path), "utf8")])
         const kind = htmlDifference(before, after)
         htmlDifferences[kind] = (htmlDifferences[kind] ?? 0) + 1
-        const regions = [...renderRegions(normalize ? normalizeExplorer(before) : before,
-          normalize ? normalizeExplorer(after) : after)]
+        const regions = [...renderRegions(normalize ? normalizeGeneratedIds(before) : before,
+          normalize ? normalizeGeneratedIds(after) : after)]
         for (const region of regions) htmlRegions[region] = (htmlRegions[region] ?? 0) + 1
         if (process.env.QUARTZ_PARITY_LOG_SLUGS === "1") {
           // Private operator logs opt in to paths, never HTML or note text.
