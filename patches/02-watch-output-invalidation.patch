@@ -11,7 +11,7 @@ index ccb8ebc..5e851a0 100644
          const dotIdx = transcludeTarget.lastIndexOf(".")
          const slashIdx = transcludeTarget.lastIndexOf("/")
 diff --git a/quartz/plugins/pageTypes/dispatcher.ts b/quartz/plugins/pageTypes/dispatcher.ts
-index 42a6481..17c0e4d 100644
+index 42a6481..169f67b 100644
 --- a/quartz/plugins/pageTypes/dispatcher.ts
 +++ b/quartz/plugins/pageTypes/dispatcher.ts
 @@ -1,4 +1,4 @@
@@ -86,14 +86,16 @@ index 42a6481..17c0e4d 100644
      const externalResources = pageResources(pathToRoot(ve.vpSlug), resources, ctx)
      const componentData: QuartzComponentProps = {
        ctx,
-@@ -335,9 +338,16 @@ function populateVirtualPageHtmlAst(
+@@ -335,9 +338,18 @@ function populateVirtualPageHtmlAst(
        allFiles,
      }
      try {
 -      const htmlString = render(BodyComponent(componentData))
 -      const htmlAst = fromHtml(htmlString, { fragment: true }) as HtmlRoot
 -      ve.vfile.data.htmlAst = htmlAst
-+      const key = nextListings && !ve.fileBacked ? BodyComponent.listingKey?.(componentData) : undefined
++      const key = nextListings && !ve.fileBacked && ve.tree.children.length === 0
++        ? BodyComponent.listingKey?.(componentData)
++        : undefined
 +      let body = key !== undefined ? priorListings?.get(ve.vpSlug) : undefined
 +      if (!body || body.key !== key) {
 +        const html = render(BodyComponent(componentData))
@@ -102,11 +104,11 @@ index 42a6481..17c0e4d 100644
 +      }
 +      ve.bodyToken = body.token
 +      ve.vfile.data.htmlAst = body.ast
-+      if (key !== undefined) nextListings!.set(ve.vpSlug, body)
++      if (key !== undefined) nextListings?.set(ve.vpSlug, body)
      } catch {
        // Body rendering failed — leave htmlAst empty so transclusion falls
        // back to the default title-only display.
-@@ -354,184 +364,154 @@ function populateVirtualPageHtmlAst(
+@@ -354,184 +366,154 @@ function populateVirtualPageHtmlAst(
    return virtualEntries.filter((ve) => !failed.has(ve))
  }
  
