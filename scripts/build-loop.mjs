@@ -9,6 +9,7 @@ import { dirname, join, relative, sep } from "node:path"
 
 import { startQuartz } from "./quartz-watch.mjs"
 import { readContentIndex, writeSlimContentIndex } from "./slim-content-index.mjs"
+import { snapshotDelta } from "./snapshot-delta.mjs"
 
 const env = (k, d) => process.env[k] ?? d
 const DATA = env("DATA_DIR", "/data")
@@ -134,7 +135,7 @@ function overlayRevision() {
       // catch-default: a missing overlay file just changes the revision.
     }
   }
-  for (const script of ["build-loop.mjs", "quartz-watch.mjs", "slim-content-index.mjs"]) {
+  for (const script of ["build-loop.mjs", "quartz-watch.mjs", "slim-content-index.mjs", "snapshot-delta.mjs"]) {
     h.update(readFileSync(new URL(script, import.meta.url)))
   }
   h.update(SITE_HOST) // a host change (tailnet rename) rebuilds the site with the new baseUrl
@@ -428,13 +429,19 @@ async function publishIncremental(fp, rev) {
   const partial = join(SITE, `${name}.partial`)
   rmSync(partial, { recursive: true, force: true })
   const validateMs = Math.round(performance.now() - validateAt)
-  const snapshotMs = await snapshot(partial)
-  if (!quartz.complete(pending.id)) {
-    // Do not publish on renderer exit or protocol failure during the copy.
+  const outputs = quartz.outputChanges(pending.id)
+  const previous = currentName()
+  if (!previous) throw new Error("Incremental publish has no baseline")
+  const snapshotAt = performance.now()
+  try {
+    await snapshotDelta(join(SITE, previous), partial, quartz.output, outputs,
+      { timeout: BUILD_TIMEOUT, skipIndex: true })
+    const snapshotMs = Math.round(performance.now() - snapshotAt)
+    if (!quartz.complete(pending.id)) return false
+    publish(fp, rev, pending.since, "incremental", partial, name, index, { validateMs, snapshotMs })
+  } finally {
     rmSync(partial, { recursive: true, force: true })
-    return false
   }
-  publish(fp, rev, pending.since, "incremental", partial, name, index, { validateMs, snapshotMs })
   incrementalSinceFull = true
   pending = null
   return true

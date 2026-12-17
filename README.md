@@ -28,6 +28,10 @@ Obsidian Sync (E2EE) -- ob sync --continuous (mirror-remote, download only) --> 
 The build loop hands each complete batch, including changes to the generated home,
 to one long-lived Quartz worker. Quartz acknowledges that exact batch before the
 build loop validates or snapshots it. It does not independently poll the staged tree.
+For incremental publishes the build loop hardlinks the previous immutable snapshot
+and applies only that batch’s reported output writes and removals. It never links
+from Quartz’s mutable output. Emitters must yield every written path and report any
+unlinks via the batch journal; a failed snapshot leaves the previous site serving.
 The pinned
 patch set in [`patches/`](patches/) indexes tag/folder membership, skips unchanged listing
 and redirect outputs, and refreshes notes affected by link, embed, or breadcrumb changes.
@@ -63,8 +67,9 @@ rendering `__SITE_HOST__` to the same hostname). In the patched checkout only, r
 and Node 22.15 or later in the 22.x line for both builds. The verifier at
 `scripts/verify-quartz-publish.mjs` takes a disposable snapshot copy and the two
 prepared checkouts. It compares a stock full build to patched watch startup, then
-compares incremental against fresh patched builds after creation, body edit,
-title/tag/alias edit, and deletion. It prints aggregate counts and fixed output
+compares incremental snapshots against fresh patched builds after creation, body edit,
+title/tag/alias edit, and deletion, with a companion attachment changed in each batch.
+It also checks that overlaying a batch never mutates the previous snapshot. It prints aggregate counts and fixed output
 categories without exposing paths. A verifier-only loader gives the pinned date
 plugin one shared fallback instant (e.g. for malformed frontmatter dates).
 File mtimes, explicit dates and the watcher's real clock are unchanged. If startup differs,

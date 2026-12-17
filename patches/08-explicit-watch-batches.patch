@@ -1,11 +1,11 @@
 diff --git a/quartz/build.ts b/quartz/build.ts
-index f5816ae..0f3e923 100644
+index 78823a3..f1d52d4 100644
 --- a/quartz/build.ts
 +++ b/quartz/build.ts
-@@ -227,6 +227,33 @@ async function startWatching(
+@@ -227,6 +227,36 @@ async function startWatching(
      lastBuildMs: 0,
    }
-
+ 
 +  // obsidian-web owns the staging tree. It finishes every rename/unlink before
 +  // sending a batch and leaves those inputs untouched until publication.
 +  if (process.env.OBSIDIAN_WEB_BATCHES === "1") {
@@ -20,11 +20,14 @@ index f5816ae..0f3e923 100644
 +      active = true
 +      try {
 +        const changes = message.changes.filter(({ path }) => !buildData.ignored(path))
++        const outputs = new Set<string>()
++        ctx.recordOutputChange = (file) => { outputs.add(path.resolve(file)) }
 +        if (changes.length > 0) await rebuild(changes, clientRefresh, buildData)
-+        process.send?.({ type: "batch-complete", id: message.id })
++        process.send?.({ type: "batch-complete", id: message.id, outputs: [...outputs] })
 +      } catch (error) {
 +        process.send?.({ type: "batch-failed", id: message.id, error: String(error) })
 +      } finally {
++        delete ctx.recordOutputChange
 +        active = false
 +      }
 +    }
@@ -36,3 +39,35 @@ index f5816ae..0f3e923 100644
    const contentRoot = path.resolve(argv.directory)
    const usePerFilePolling = pollingEnabled(process.env.CHOKIDAR_USEPOLLING)
    const knownFiles = new Set(allFiles.map((fp) => toPosixPath(fp.toString()) as FilePath))
+@@ -430,6 +460,7 @@ async function rebuild(changes: ChangeEvent[], clientRefresh: () => void, buildD
+       if (emitted !== null) {
+         if (Symbol.asyncIterator in emitted) {
+           for await (const file of emitted) {
++            ctx.recordOutputChange?.(file)
+             emittedFiles++
+             if (ctx.argv.verbose) {
+               console.log(`[emit:${dispatcher.name}] ${file}`)
+@@ -437,6 +468,7 @@ async function rebuild(changes: ChangeEvent[], clientRefresh: () => void, buildD
+           }
+         } else {
+           emittedFiles += emitted.length
++          for (const file of emitted) ctx.recordOutputChange?.(file)
+           if (ctx.argv.verbose) {
+             for (const file of emitted) {
+               console.log(`[emit:${dispatcher.name}] ${file}`)
+@@ -462,6 +494,7 @@ async function rebuild(changes: ChangeEvent[], clientRefresh: () => void, buildD
+       if (Symbol.asyncIterator in emitted) {
+         // Async generator case
+         for await (const file of emitted) {
++          ctx.recordOutputChange?.(file)
+           emittedFiles++
+           if (ctx.argv.verbose) {
+             console.log(`[emit:${emitter.name}] ${file}`)
+@@ -470,6 +503,7 @@ async function rebuild(changes: ChangeEvent[], clientRefresh: () => void, buildD
+       } else {
+         // Array case
+         emittedFiles += emitted.length
++        for (const file of emitted) ctx.recordOutputChange?.(file)
+         if (ctx.argv.verbose) {
+           for (const file of emitted) {
+             console.log(`[emit:${emitter.name}] ${file}`)
