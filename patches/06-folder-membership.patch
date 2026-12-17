@@ -44,3 +44,20 @@
  }
  function pagesFromAllFiles(allFiles, folderSlug, showSubfolders) {
    const folderPrefix = folderSlug.endsWith("/index") ? folderSlug.slice(0, -"index".length) : folderSlug.endsWith("/") ? folderSlug : folderSlug + "/";
+@@ -2806,6 +2815,16 @@
+       ] })
+     ] });
+   };
++  // Default PageList reads only these fields. Preserve input order for sort ties.
++  // Custom sorters may depend on arbitrary data, so never cache their output.
++  if (!options.sort) FolderContent.listingKey = ({ ctx, fileData, allFiles }) => {
++    const folder = ctx.trie?.findNode(fileData.slug.split("/"));
++    if (!folder) return;
++    const pages = pagesFromTrie(folder, options.showSubfolders);
++    return JSON.stringify(["folder", fileData.description, fileData.frontmatter?.cssclasses,
++      pages.map((page) => [page.slug, page.frontmatter?.title, page.frontmatter?.tags,
++        Boolean(page.dates), getDate(page)?.getTime()])]);
++  };
+   FolderContent.css = concatenateResources(listPage_default, PageList.css);
+   return FolderContent;
+ });
