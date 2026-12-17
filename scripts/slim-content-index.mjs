@@ -11,41 +11,39 @@
 // the index is missing, malformed or lost an entry, so the build is not published with it.
 import { readFileSync, renameSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
+import { pathToFileURL } from "node:url"
 
 const KEEP = ["slug", "filePath", "title", "tags", "links"]
+const indexFile = (root) => join(root, "static", "contentIndex.json")
 
-const root = process.argv[2]
-if (!root) {
-  console.error("usage: node slim-content-index.mjs <site dir>")
-  process.exit(2)
+// Use the same parsed generation for page validation and the viewer index.
+export function readContentIndex(root) {
+  const raw = readFileSync(indexFile(root), "utf8")
+  const entries = Object.entries(JSON.parse(raw))
+  if (entries.length === 0) throw new Error("Quartz content index has no entries")
+  return { entries, bytesBefore: Buffer.byteLength(raw) }
 }
 
-const file = join(root, "static", "contentIndex.json")
-const raw = readFileSync(file, "utf8")
-const index = JSON.parse(raw)
-const entries = Object.entries(index)
-if (entries.length === 0) {
-  console.error(`${file} has no entries`)
-  process.exit(1)
+export function writeSlimContentIndex(root, { entries, bytesBefore }) {
+  const slim = Object.fromEntries(entries.map(([key, entry]) => {
+    if (typeof entry?.title !== "string" || typeof entry?.slug !== "string") {
+      throw new Error("Quartz content index entry has no title or slug")
+    }
+    return [key, Object.fromEntries(KEEP.filter((field) => field in entry).map((field) => [field, entry[field]]))]
+  }))
+  const out = JSON.stringify(slim)
+  const file = indexFile(root)
+  const tmp = `${file}.tmp`
+  writeFileSync(tmp, out)
+  renameSync(tmp, file)
+  return { entries: entries.length, bytesBefore, bytesAfter: Buffer.byteLength(out) }
 }
 
-const slim = {}
-for (const [key, entry] of entries) {
-  if (typeof entry?.title !== "string" || typeof entry?.slug !== "string") {
-    console.error(`entry "${key}" has no title or slug`)
-    process.exit(1)
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const root = process.argv[2]
+  if (!root) {
+    console.error("usage: node slim-content-index.mjs <site dir>")
+    process.exit(2)
   }
-  slim[key] = Object.fromEntries(KEEP.filter((field) => field in entry).map((field) => [field, entry[field]]))
+  console.log(JSON.stringify(writeSlimContentIndex(root, readContentIndex(root))))
 }
-
-const out = JSON.stringify(slim)
-const tmp = `${file}.tmp`
-writeFileSync(tmp, out)
-renameSync(tmp, file)
-console.log(
-  JSON.stringify({
-    entries: entries.length,
-    bytesBefore: Buffer.byteLength(raw),
-    bytesAfter: Buffer.byteLength(out),
-  }),
-)
