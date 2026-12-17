@@ -159,6 +159,10 @@ async function compare(label, a, b, { normalize = false, startup, seen, coldDiff
       seen?.add(path)
       if (startup?.get(path) === hash) watchUnchangedSinceStartup++
       if (startup?.get(path) === right.get(path)) freshUnchangedSinceStartup++
+      if (startup && process.env.QUARTZ_PARITY_LOG_SLUGS === "1" && path.endsWith(".html")) {
+        // Opt in only for private operator logs. Never log HTML or note text.
+        console.log(JSON.stringify({ label, mismatchSlug: path.slice(0, -5) }))
+      }
       if (path.endsWith(".html")) {
         const [before, after] = await Promise.all([readFile(join(a, path), "utf8"), readFile(join(b, path), "utf8")])
         const kind = htmlDifference(before, after)

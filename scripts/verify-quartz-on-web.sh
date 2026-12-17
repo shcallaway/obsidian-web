@@ -78,6 +78,7 @@ phase=verify
 cd "$root"
 # Do not pass production secrets to a verification process.
 timeout --kill-after=10s 90m env -i PATH="$PATH" HOME="$root/home" TMPDIR="$root/tmp" TZ="${TZ:-UTC}" \
+  QUARTZ_PARITY_LOG_SLUGS="${QUARTZ_PARITY_LOG_SLUGS:-0}" \
   node "$app/scripts/verify-quartz-publish.mjs" "$root/stock" "$root/patched" "$root/content" |
   while IFS= read -r stats; do
     printf '{"event":"quartz_parity_result","run":"%s","stats":%s}\n' "$run" "$stats"
