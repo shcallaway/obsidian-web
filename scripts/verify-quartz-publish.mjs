@@ -61,7 +61,7 @@ async function manifest(dir, normalize) {
       if (!entry.isFile()) continue
       let bytes = await readFile(join(dir, file))
       if (normalize && file.endsWith(".html")) {
-        bytes = bytes.toString().replace(/(aria-controls="explorer-|id="explorer-)\d+(?=")/g, (_, prefix) => `${prefix}0`)
+        bytes = normalizeGeneratedIds(bytes.toString())
       }
       files.set(file, createHash("sha256").update(bytes).digest("hex"))
     }
@@ -83,6 +83,9 @@ async function outputKind(dir, path) {
 
 const explorer = /(aria-controls="explorer-|id="explorer-)\d+(?=")/g
 const normalizeExplorer = (html) => html.replace(explorer, (_, prefix) => `${prefix}0`)
+const normalizeGeneratedIds = (html) => normalizeExplorer(html)
+  .replace(/(<button\b[^>]*class="(?:collapsed )?toc-header"[^>]*aria-controls="toc-)\d+(?=")/g, (_, prefix) => `${prefix}0`)
+  .replace(/(<ul\b[^>]*class="(?:collapsed )?toc-content overflow"[^>]*id="toc-)\d+(?=")/g, (_, prefix) => `${prefix}0`)
 
 // Use Quartz's locked HTML parser only for mismatches, never for equality. Report
 // only allowlisted rendering regions at the byte-diff boundaries, never snippets.
@@ -182,8 +185,8 @@ async function compare(label, a, b, { normalize = false, startup, seen, coldDiff
         const [before, after] = await Promise.all([readFile(join(a, path), "utf8"), readFile(join(b, path), "utf8")])
         const kind = htmlDifference(before, after)
         htmlDifferences[kind] = (htmlDifferences[kind] ?? 0) + 1
-        const regions = [...renderRegions(normalize ? normalizeExplorer(before) : before,
-          normalize ? normalizeExplorer(after) : after)]
+        const regions = [...renderRegions(normalize ? normalizeGeneratedIds(before) : before,
+          normalize ? normalizeGeneratedIds(after) : after)]
         for (const region of regions) htmlRegions[region] = (htmlRegions[region] ?? 0) + 1
         if (process.env.QUARTZ_PARITY_LOG_SLUGS === "1") {
           // Private operator logs opt in to paths, never HTML or note text.

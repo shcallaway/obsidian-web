@@ -67,8 +67,7 @@ plugin one shared fallback instant (e.g. for malformed frontmatter dates).
 File mtimes, explicit dates and the watcher's real clock are unchanged. If startup differs,
 an additional patched full build distinguishes startup from full-emit differences.
 The verifier still runs all four watch scenarios on a byte mismatch and exits
-nonzero at the end. The cold comparison normalizes only the Explorer's generated
-ID pair; patched incrementals must be byte-identical to the fresh patched builds.
+nonzero at the end. The cold comparison normalizes only the generated Explorer and table-of-contents IDs; patched incrementals must be byte-identical to the fresh patched builds.
 Run with `--help` for arguments. Check live separately from an authorized tailnet client: require HTML
 sentinel plus the exact index key on create/edit, then 404 plus no index key on delete.
 
@@ -104,7 +103,7 @@ removed paths, and reparse sources when their recorded link dependencies can res
 differently. Cold builds stay authoritative. The `02` and `04` patches form the Quartz
 core diff; apply them to a local branch at the pinned SHA. The obsidian-web-specific
 layout skip is opt-in; omit that policy, or formalize render dependencies through an
-upstream API, before submitting. The `01`, `03`, `05`, and `06` package patches target
+upstream API, before submitting. The `01`, `03`, `05`, `06`, and `07` package patches target
 separate community plugins; port the JS hunks to their TypeScript sources independently.
 
 **Validation:** Compare cold and incremental outputs on the same snapshot after new,
