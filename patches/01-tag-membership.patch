@@ -131,7 +131,25 @@
        const listProps = {
          ...props,
          allFiles: pages
-@@ -2873,6 +2881,7 @@
+@@ -2855,6 +2863,17 @@
+       ] });
+     }
+   };
++  // Default PageList reads only these fields. Preserve input order for sort ties.
++  // Custom sorters may depend on arbitrary data, so never cache their output.
++  if (!options.sort) TagContent.listingKey = ({ ctx, fileData, allFiles }) => {
++    const tag = simplifySlug(fileData.slug.slice("tags/".length));
++    // The tag landing page also renders authored descriptions; keep it dynamic.
++    if (tag === "/") return;
++    const pages = indexListings(allFiles).byTag.get(tag.replace(/\/$/, "")) ?? [];
++    return JSON.stringify(["tag", fileData.description, fileData.frontmatter?.cssclasses,
++      pages.map((page) => [page.slug, page.frontmatter?.title, page.frontmatter?.tags,
++        Boolean(page.dates), getDate(page)?.getTime()])]);
++  };
+   TagContent.css = concatenateResources(listPage_default, PageList.css);
+   return TagContent;
+ });
+@@ -2873,6 +2892,7 @@
      const tags = new Set(
        allFiles.flatMap((data) => data.frontmatter?.tags ?? []).flatMap(getAllSegmentPrefixes)
      );
@@ -139,7 +157,7 @@
      tags.add("index");
      const existingTagSlugs = /* @__PURE__ */ new Set();
      for (const [, file] of content) {
-@@ -2883,7 +2892,7 @@
+@@ -2883,7 +2903,7 @@
      }
      const virtualPages = [];
      for (const tag of tags) {
