@@ -1,0 +1,65 @@
+diff --git a/quartz/plugins/builtins/contentIndex.ts b/quartz/plugins/builtins/contentIndex.ts
+index 860d386..6b42fdc 100644
+--- a/quartz/plugins/builtins/contentIndex.ts
++++ b/quartz/plugins/builtins/contentIndex.ts
+@@ -139,13 +139,20 @@ export function contentIndexOptions(
+   return { ...contentIndexDefaults, ...(raw && typeof raw === "object" ? raw : {}) }
+ }
+ 
++const watchEntries = new WeakMap<BuildCtx, WeakMap<QuartzPluginData, ContentDetails>>()
++
+ /**
+  * Build the index once and put it on `ctx.contentIndex` for the emitters that follow.
+- * Called by the emit phase (full builds and incremental rebuilds) after page types have
+- * generated their virtual pages.
++ * Called after page types have generated their virtual pages. The watch parser
++ * retains FileData identity for unchanged notes and replaces it on reparse.
+  */
+ export function prepareContentIndex(ctx: BuildCtx, content: ProcessedContent[]): ContentIndexMap {
+-  const index = buildContentIndex(ctx, content, contentIndexOptions(ctx))
++  let entries = watchEntries.get(ctx)
++  if (ctx.argv.watch && !entries) {
++    entries = new WeakMap()
++    watchEntries.set(ctx, entries)
++  }
++  const index = buildContentIndex(ctx, content, contentIndexOptions(ctx), entries)
+   ctx.contentIndex = index
+   return index
+ }
+@@ -155,8 +162,10 @@ export function buildContentIndex(
+   ctx: BuildCtx,
+   content: ProcessedContent[],
+   options: Pick<ContentIndexConfig, "includeEmptyFiles" | "rssFullHtml"> = contentIndexDefaults,
++  watchCache?: WeakMap<QuartzPluginData, ContentDetails>,
+ ): ContentIndexMap {
+   const extensions = collectContentIndexExtensions(ctx)
++  const entries = !options.rssFullHtml && extensions.length === 0 ? watchCache : undefined
+   const index: ContentIndexMap = new Map()
+   for (const [tree, file] of content) {
+     const data = (file.data ?? {}) as QuartzPluginData
+@@ -164,6 +173,12 @@ export function buildContentIndex(
+     const text = data.text
+     if (!(options.includeEmptyFiles ?? true) && !(text && text !== "")) continue
+     const slug = data.slug as FullSlug
++    const cached = entries?.get(data)
++    if (cached) {
++      index.set(slug, cached)
++      continue
++    }
++    const date = getDate(data as Parameters<typeof getDate>[0])
+     const frontmatter = (data.frontmatter ?? {}) as Record<string, unknown>
+     const entry: ContentDetails = {
+       slug,
+@@ -176,9 +191,11 @@ export function buildContentIndex(
+         options.rssFullHtml && data.encrypted !== true
+           ? escapeHTML(toHtml(tree as Root, { allowDangerousHtml: true }))
+           : undefined,
+-      date: getDate(data as Parameters<typeof getDate>[0]) ?? new Date(),
++      date: date ?? new Date(),
+       description: (data.description as string | undefined) ?? "",
+     }
++    // The date fallback is evaluated each build, as it is on the cold path.
++    if (date) entries?.set(data, entry)
+     index.set(slug, applyContentIndexExtensions(ctx, extensions, entry, data))
+   }
+   return index
