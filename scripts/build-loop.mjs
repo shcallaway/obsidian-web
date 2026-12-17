@@ -3,7 +3,7 @@ import { spawn } from "node:child_process"
 import { createHash } from "node:crypto"
 import {
   appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync,
-  statSync, symlinkSync, writeFileSync, utimesSync,
+  statSync, symlinkSync, watch, writeFileSync, utimesSync,
 } from "node:fs"
 import { dirname, join, relative, sep } from "node:path"
 
@@ -542,9 +542,58 @@ function loadServed() {
   }
 }
 
+// Filesystem events are wake hints, not the source of truth: the regular
+// fingerprint scan still catches dropped events, deletes, and watcher failures.
+const VAULT_DEBOUNCE = 400
+const VAULT_MAX_DEBOUNCE = 2_000
+let vaultWatcher
+let watchRetryAt = 0
+let firstVaultEvent = null
+let vaultWakeAt = Infinity
+let rescheduleVaultWait
+
+function ensureVaultWatcher() {
+  if (vaultWatcher || performance.now() < watchRetryAt || !existsSync(VAULT)) return
+  const failed = (error) => {
+    vaultWatcher?.close()
+    vaultWatcher = undefined
+    watchRetryAt = performance.now() + RETRY_INTERVAL
+    log("warn", "vault_watch_unavailable", { detail: String(error.code ?? error.message) })
+  }
+  try {
+    vaultWatcher = watch(VAULT, { recursive: true, persistent: false }, (_type, path) => {
+      if (path && IGNORED.has(path.split(sep, 1)[0])) return
+      const now = performance.now()
+      firstVaultEvent ??= now
+      vaultWakeAt = Math.min(now + VAULT_DEBOUNCE, firstVaultEvent + VAULT_MAX_DEBOUNCE)
+      rescheduleVaultWait?.()
+    })
+    vaultWatcher.on("error", failed)
+    log("info", "vault_watch_ready", { debounceMs: VAULT_DEBOUNCE })
+  } catch (error) {
+    failed(error)
+  }
+}
+
+function waitForVaultOrScan() {
+  const safetyScanAt = performance.now() + INTERVAL
+  return new Promise((resolve) => {
+    let timer
+    rescheduleVaultWait = () => {
+      clearTimeout(timer)
+      timer = setTimeout(() => {
+        rescheduleVaultWait = undefined
+        resolve()
+      }, Math.max(0, Math.min(vaultWakeAt, safetyScanAt) - performance.now()))
+    }
+    rescheduleVaultWait()
+  })
+}
+
 let stopping = false
 for (const sig of ["SIGTERM", "SIGINT"]) process.once(sig, async () => {
   stopping = true
+  vaultWatcher?.close()
   if (quartz) await quartz.close()
   process.exit(0)
 })
@@ -552,6 +601,13 @@ for (const sig of ["SIGTERM", "SIGINT"]) process.once(sig, async () => {
 loadServed()
 log("info", "started", { siteHost: SITE_HOST, intervalSeconds: INTERVAL / 1000 })
 while (!stopping) {
+  ensureVaultWatcher()
+  // Pending batches own their snapshot. Retain notifications until the next
+  // tick that can scan, including any changes during a startup or full build.
+  if (!pending) {
+    firstVaultEvent = null
+    vaultWakeAt = Infinity
+  }
   try {
     await tick()
   } catch (e) {
@@ -560,8 +616,10 @@ while (!stopping) {
   }
   writeStatus()
   refreshEnrichment()
-  // Idle waits are short until the vault exists, so the first build starts promptly.
-  const wait = status.state === "awaiting-setup" || status.state === "waiting-for-first-sync" ? 15_000
-    : pending ? 1_000 : INTERVAL
-  await new Promise((r) => setTimeout(r, wait))
+  if (status.state === "serving" && !pending) await waitForVaultOrScan()
+  else {
+    const wait = status.state === "awaiting-setup" || status.state === "waiting-for-first-sync" ? 15_000
+      : pending ? 1_000 : INTERVAL
+    await new Promise((r) => setTimeout(r, wait))
+  }
 }
