@@ -26,6 +26,9 @@ jobs:
             mkdir -p /tmp/parity-smoke/{state,status,work/content}
             printf "# Fixture\n\nPrivate parity runner smoke on synthetic data.\n" > /tmp/parity-smoke/work/content/index.md
             printf "%s\n" "---" "modified: invalid-date" "---" "# Invalid date fixture" > /tmp/parity-smoke/work/content/invalid-date.md
+            # Two source files share a slug, so they are re-rendered during every watch batch.
+            printf "%s\n\n" "## First section" "Hello." "## Second section" "Goodbye." > "/tmp/parity-smoke/work/content/TOC Sample.md"
+            cp "/tmp/parity-smoke/work/content/TOC Sample.md" /tmp/parity-smoke/work/content/TOC-Sample.md
             node -e '\''process.stdout.write(JSON.stringify({state:"serving",lastCheckedAt:new Date(Date.now()+30000),build:{name:"synthetic"}}))'\'' > /tmp/parity-smoke/status/status.json
             timeout 3m env DATA_DIR=/tmp/parity-smoke scripts/verify-quartz-on-web.sh ci-smoke
             test -z "$(shopt -s nullglob; printf "%s" /tmp/obsidian-web-parity.*)"
