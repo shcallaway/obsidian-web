@@ -210,7 +210,7 @@ async function compare(label, a, b, { normalize = false, startup, seen, coldDiff
   }
   const watchDiagnostics = startup ? { differentInEarlierScenarios, watchUnchangedSinceStartup, freshUnchangedSinceStartup, differentInCold } : {}
   console.log(JSON.stringify({ label, files: left.size, missing, extra, different, mismatches, htmlDifferences, htmlRegions, ...watchDiagnostics }))
-  return { matches: missing === 0 && extra === 0 && different === 0, differingPaths }
+  return { matches: missing === 0 && extra === 0 && different === 0, differingPaths, left }
 }
 
 try {
@@ -253,7 +253,7 @@ try {
     const id = watcher.submit([note, asset].map((file) => ({ path: relative(content, file), type })))
     await watcher.settle(id, timeout)
     console.log(JSON.stringify({ label, localSettleMs: Math.round(performance.now() - start) }))
-    const candidate = join(temp, `published-${label}`)
+    const candidate = join(temp, `published-${id}`)
     await snapshotDelta(published, candidate, live, watcher.outputChanges(id), { timeout })
     const unchanged = await manifest(published, false)
     if (unchanged.size !== publishedManifest.size || [...unchanged].some(([key, hash]) => publishedManifest.get(key) !== hash)) {
@@ -261,11 +261,11 @@ try {
     }
     await rm(published, { recursive: true, force: true })
     published = candidate
-    publishedManifest = await manifest(candidate, false)
     await rm(fresh, { recursive: true, force: true })
     await build(patched, fresh)
     const result = await compare(`${label}: watch snapshot vs fresh`, candidate, fresh,
       { startup, seen, coldDifferences: coldComparison.differingPaths })
+    publishedManifest = result.left
     if (!result.matches) matches = false
   }
   if (!matches) throw new Error("Quartz parity failed; see aggregate results")
