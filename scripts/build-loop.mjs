@@ -8,6 +8,7 @@ import {
 import { dirname, join, relative, sep } from "node:path"
 
 import { startQuartz } from "./quartz-watch.mjs"
+import { readContentIndex, writeSlimContentIndex } from "./slim-content-index.mjs"
 
 const env = (k, d) => process.env[k] ?? d
 const DATA = env("DATA_DIR", "/data")
@@ -270,19 +271,23 @@ function fullReason(rev) {
 }
 
 async function snapshot(partial) {
+  const started = performance.now()
   // Never hard-link to the mutable renderer output. rsync may hard-link only
   // against the previous *published* snapshot to avoid copying unchanged assets.
   const previous = currentName()
-  const copy = await run("rsync", ["-a", "--modify-window=-1",
+  const copy = await run("rsync", ["-a", "--modify-window=-1", "--exclude=/static/contentIndex.json",
     ...(previous ? [`--link-dest=${join(SITE, previous)}`] : []),
     `${quartz.output}/`, `${partial}/`], { timeout: BUILD_TIMEOUT })
   if (copy.code !== 0) throw new Error(`snapshot failed: ${copy.out.slice(-300)}`)
+  return Math.round(performance.now() - started)
 }
 
-async function publish(fp, rev, started, mode, partial, name) {
+function publish(fp, rev, started, mode, partial, name, index, timings) {
+  const indexAt = performance.now()
   if (!existsSync(join(partial, "index.html"))) throw new Error("Quartz did not render a home page")
-  const slim = await run("node", [`${APP}/scripts/slim-content-index.mjs`, partial])
-  if (slim.code !== 0) throw new Error(`slim index failed: ${slim.out.slice(-300)}`)
+  mkdirSync(join(partial, "static"), { recursive: true })
+  writeSlimContentIndex(partial, index)
+  const swapAt = performance.now()
   const previous = currentName()
   renameSync(partial, join(SITE, name))
   swapLink(SITE, "current", name)
@@ -300,7 +305,9 @@ async function publish(fp, rev, started, mode, partial, name) {
     mode,
   }
   status.lastError = null
-  log("info", "published", { build: name, seconds: status.build.seconds, notes: fp.notes, mode })
+  log("info", "published", { build: name, seconds: status.build.seconds, notes: fp.notes, mode,
+    ...(PROFILE_QUARTZ && { timings: { ...timings, slimIndexMs: Math.round(swapAt - indexAt), swapMs: Math.round(performance.now() - swapAt) } }),
+  })
 }
 
 const buildName = (started, fp) => `build-${new Date(started).toISOString().replace(/[-:]/g, "").slice(0, 15)}-${fp.hash.slice(0, 8)}`
@@ -335,8 +342,11 @@ async function fullBuild(fp, rev, reason) {
     staged = signatures(fp)
     lastFull = Date.now()
     incrementalSinceFull = false
-    await snapshot(partial)
-    await publish(fp, rev, started, "full", partial, name)
+    const validateAt = performance.now()
+    const index = readContentIndex(quartz.output)
+    const validateMs = Math.round(performance.now() - validateAt)
+    const snapshotMs = await snapshot(partial)
+    publish(fp, rev, started, "full", partial, name, index, { validateMs, snapshotMs })
     return true
   } catch (e) {
     if (quartz) await quartz.close()
@@ -381,8 +391,9 @@ function stageChanges(fp) {
 // Publish the watcher's output once a rebuild that started after the batch has finished.
 async function publishIncremental(fp, rev) {
   if (!(quartz.started() > pending.after && quartz.idle())) return false
-  const index = JSON.parse(readFileSync(join(quartz.output, "static/contentIndex.json"), "utf8"))
-  const byPath = new Map(Object.values(index).map((note) => [note.filePath, note.slug]))
+  const validateAt = performance.now()
+  const index = readContentIndex(quartz.output)
+  const byPath = new Map(index.entries.map(([, note]) => [note.filePath, note.slug]))
   const stale = pending.changed.filter((path) => {
     if (!path.endsWith(".md")) return false
     const slug = byPath.get(path)
@@ -401,13 +412,14 @@ async function publishIncremental(fp, rev) {
   const partial = join(SITE, `${name}.partial`)
   rmSync(partial, { recursive: true, force: true })
   const generation = quartz.started()
-  await snapshot(partial)
+  const validateMs = Math.round(performance.now() - validateAt)
+  const snapshotMs = await snapshot(partial)
   if (quartz.started() !== generation || !quartz.idle()) {
     // A rebuild began while copying: the copy may hold half-written files.
     rmSync(partial, { recursive: true, force: true })
     return false
   }
-  await publish(fp, rev, pending.since, "incremental", partial, name)
+  publish(fp, rev, pending.since, "incremental", partial, name, index, { validateMs, snapshotMs })
   incrementalSinceFull = true
   pending = null
   return true
