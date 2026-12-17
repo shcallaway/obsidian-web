@@ -114,8 +114,11 @@ function renderRegions(a, b) {
         const match = at(child, offset, region)
         if (match) return match
       }
-      if (loc?.attrs?.href && loc.attrs.href.startOffset <= offset && offset < loc.attrs.href.endOffset) {
-        return `${region}:href`
+      const attr = ["href", "src", "class", "style", "id", "datetime", "data-token-type"]
+        .find((name) => loc?.attrs?.[name]?.startOffset <= offset && offset < loc.attrs[name].endOffset)
+      if (attr) return `${region}:${attr}`
+      if (region === "page" && ["aside", "footer", "header", "nav", "script", "style", "time"].includes(node.tagName)) {
+        return `${region}:${node.tagName}`
       }
       return region
     }
