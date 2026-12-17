@@ -107,13 +107,18 @@ function renderRegions(a, b) {
       else if (component === "ContentMeta") region = "contentMeta"
       else if (cls.includes("bases-page")) region = "bases"
       else if (node.tagName === "blockquote" && cls.includes("transclude")) region = "transclude"
+      else if (attrs.some(({ name }) => name === "data-rehype-pretty-code-figure")) region = "highlightedCode"
+      else if (node.tagName === "pre") region = "codeBlock"
       else if (node.tagName === "article") region = "article"
       for (const child of node.childNodes ?? []) {
         const match = at(child, offset, region)
         if (match) return match
       }
-      if (loc?.attrs?.href && loc.attrs.href.startOffset <= offset && offset < loc.attrs.href.endOffset) {
-        return `${region}:href`
+      const attr = ["href", "src", "class", "style", "id", "datetime", "data-token-type"]
+        .find((name) => loc?.attrs?.[name]?.startOffset <= offset && offset < loc.attrs[name].endOffset)
+      if (attr) return `${region}:${attr}`
+      if (region === "page" && ["aside", "footer", "header", "nav", "script", "style", "time"].includes(node.tagName)) {
+        return `${region}:${node.tagName}`
       }
       return region
     }
@@ -159,17 +164,22 @@ async function compare(label, a, b, { normalize = false, startup, seen, coldDiff
       seen?.add(path)
       if (startup?.get(path) === hash) watchUnchangedSinceStartup++
       if (startup?.get(path) === right.get(path)) freshUnchangedSinceStartup++
-      if (startup && process.env.QUARTZ_PARITY_LOG_SLUGS === "1" && path.endsWith(".html")) {
-        // Opt in only for private operator logs. Never log HTML or note text.
-        console.log(JSON.stringify({ label, mismatchSlug: path.slice(0, -5) }))
-      }
       if (path.endsWith(".html")) {
         const [before, after] = await Promise.all([readFile(join(a, path), "utf8"), readFile(join(b, path), "utf8")])
         const kind = htmlDifference(before, after)
         htmlDifferences[kind] = (htmlDifferences[kind] ?? 0) + 1
-        for (const region of renderRegions(normalize ? normalizeExplorer(before) : before,
-          normalize ? normalizeExplorer(after) : after)) {
-          htmlRegions[region] = (htmlRegions[region] ?? 0) + 1
+        const regions = [...renderRegions(normalize ? normalizeExplorer(before) : before,
+          normalize ? normalizeExplorer(after) : after)]
+        for (const region of regions) htmlRegions[region] = (htmlRegions[region] ?? 0) + 1
+        if (process.env.QUARTZ_PARITY_LOG_SLUGS === "1") {
+          // Private operator logs opt in to paths, never HTML or note text.
+          console.log(JSON.stringify({ label, mismatchSlug: path.slice(0, -5), kind, regions,
+            ...(startup && {
+              watchMatchesStartup: startup.get(path) === hash,
+              freshMatchesStartup: startup.get(path) === right.get(path),
+              differsInCold: coldDifferences?.has(path) ?? false,
+            }),
+          }))
         }
       }
     }
