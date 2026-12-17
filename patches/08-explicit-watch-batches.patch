@@ -1,0 +1,38 @@
+diff --git a/quartz/build.ts b/quartz/build.ts
+index f5816ae..0f3e923 100644
+--- a/quartz/build.ts
++++ b/quartz/build.ts
+@@ -227,6 +227,33 @@ async function startWatching(
+     lastBuildMs: 0,
+   }
+ 
++  // obsidian-web owns the staging tree. It finishes every rename/unlink before
++  // sending a batch and leaves those inputs untouched until publication.
++  if (process.env.OBSIDIAN_WEB_BATCHES === "1") {
++    if (!process.send) throw new Error("Batch mode requires an IPC parent")
++    let active = false
++    const onBatch = async (message: { type: string; id: number; changes: ChangeEvent[] }) => {
++      if (message?.type !== "rebuild") return
++      if (active) {
++        process.send?.({ type: "batch-failed", id: message.id, error: "Overlapping Quartz batches" })
++        return
++      }
++      active = true
++      try {
++        const changes = message.changes.filter(({ path }) => !buildData.ignored(path))
++        if (changes.length > 0) await rebuild(changes, clientRefresh, buildData)
++        process.send?.({ type: "batch-complete", id: message.id })
++      } catch (error) {
++        process.send?.({ type: "batch-failed", id: message.id, error: String(error) })
++      } finally {
++        active = false
++      }
++    }
++    process.on("message", onBatch)
++    process.send({ type: "batch-ready" })
++    return async () => { process.off("message", onBatch) }
++  }
++
+   const contentRoot = path.resolve(argv.directory)
+   const usePerFilePolling = pollingEnabled(process.env.CHOKIDAR_USEPOLLING)
+   const knownFiles = new Set(allFiles.map((fp) => toPosixPath(fp.toString()) as FilePath))
