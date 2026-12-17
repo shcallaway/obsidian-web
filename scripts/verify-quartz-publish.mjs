@@ -4,7 +4,7 @@ import { createHash, randomUUID } from "node:crypto"
 import { mkdir, mkdtemp, readdir, readFile, rm, rmdir, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
-import { dirname, join, resolve } from "node:path"
+import { dirname, join, relative, resolve } from "node:path"
 import { startQuartz } from "./quartz-watch.mjs"
 
 const args = process.argv.slice(2)
@@ -240,10 +240,11 @@ try {
     ["title/tag/alias edit", () => writeFile(note, text(`${probe} updated`, `${probe}/updated`, `${probe}-redirect`, "second"))],
     ["delete", () => rm(note)],
   ]) {
-    const generation = watcher.generation()
     await mutate()
     const start = performance.now()
-    await watcher.settle(generation, timeout)
+    const id = watcher.submit([{ path: relative(content, note),
+      type: label === "create" ? "add" : label === "delete" ? "delete" : "change" }])
+    await watcher.settle(id, timeout)
     console.log(JSON.stringify({ label, localSettleMs: Math.round(performance.now() - start) }))
     await rm(fresh, { recursive: true, force: true })
     await build(patched, fresh)

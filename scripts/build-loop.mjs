@@ -32,8 +32,7 @@ const BUILD_TIMEOUT = Number(env("BUILD_TIMEOUT_SECONDS", "900")) * 1000
 const CONCURRENCY = env("QUARTZ_CONCURRENCY", "2")
 const PROFILE_QUARTZ = env("QUARTZ_PROFILE", "1") === "1"
 const RETRY_INTERVAL = 60_000
-// A batch the watcher never starts rebuilding for, or never finishes, falls back to a clean build.
-const NO_REBUILD_GRACE = 60_000
+// A batch that is never acknowledged falls back to a clean build.
 const INCREMENTAL_TIMEOUT = Number(env("INCREMENTAL_TIMEOUT_SECONDS", "600")) * 1000
 // Clean reconciliation runs in this UTC hour (11 = 3-4 am Pacific) when incremental publishes happened.
 const RECONCILE_HOUR_UTC = Number(env("RECONCILE_HOUR_UTC", "11"))
@@ -196,7 +195,9 @@ function writeHome(content, entries) {
     const newest = Math.max(...entries.map((e) => e[2]), Date.now())
     utimesSync(tmp, new Date(newest), new Date(newest))
     renameSync(tmp, join(content, "index.md"))
+    return true
   }
+  return false
 }
 
 async function pagefindIndex(site, output) {
@@ -378,19 +379,30 @@ function stageChanges(fp) {
     renameSync(tmp, dest)
   }
   for (const path of removed) rmSync(join(content, path), { force: true })
-  writeHome(content, fp.entries)
-  staged = entries
   const watched = { changed: changed.filter(watchable), removed: removed.filter(watchable) }
+  const events = [
+    ...watched.changed.map((path) => ({ path, type: staged.has(path) ? "change" : "add" })),
+    ...watched.removed.map((path) => ({ path, type: "delete" })),
+  ]
+  if (writeHome(content, fp.entries)) {
+    // Removing an authored home replaces it with a generated one, not a deletion.
+    const root = events.find((event) => event.path === "index.md")
+    if (root) root.type = "change"
+    else events.push({ path: "index.md", type: "change" })
+    watched.removed = watched.removed.filter((path) => path !== "index.md")
+    if (!watched.changed.includes("index.md")) watched.changed.push("index.md")
+  }
+  staged = entries
   log("info", "changes_staged", {
     changed: changed.length, removed: removed.length,
     sample: [...changed, ...removed.map((p) => `-${p}`)].slice(0, 5),
   })
-  return watched.changed.length || watched.removed.length ? watched : null
+  return events.length ? { ...watched, events } : null
 }
 
-// Publish the watcher's output once a rebuild that started after the batch has finished.
+// The renderer cannot write again until the parent stages and submits the next batch.
 async function publishIncremental(fp, rev) {
-  if (!(quartz.started() > pending.after && quartz.idle())) return false
+  if (!quartz.complete(pending.id)) return false
   const validateAt = performance.now()
   const index = readContentIndex(quartz.output)
   const byPath = new Map(index.entries.map(([, note]) => [note.filePath, note.slug]))
@@ -402,20 +414,23 @@ async function publishIncremental(fp, rev) {
     return !existsSync(html) || statSync(html).mtimeMs < pending.since - 1
   })
   if (stale.length) {
-    // A file the poller saw late goes into the next rebuild; wait for it.
-    log("info", "incremental_waiting", { stale: stale.slice(0, 5) })
+    forceFull = "stale-batch-output"
+    log("warn", "incremental_invalid", { stale: stale.slice(0, 5) })
     return false
   }
   const lingering = pending.removed.filter((path) => byPath.has(path))
-  if (lingering.length) log("warn", "removed_still_indexed", { paths: lingering.slice(0, 5) })
+  if (lingering.length) {
+    forceFull = "removed-still-indexed"
+    log("warn", "incremental_invalid", { lingering: lingering.slice(0, 5) })
+    return false
+  }
   const name = buildName(Date.now(), fp)
   const partial = join(SITE, `${name}.partial`)
   rmSync(partial, { recursive: true, force: true })
-  const generation = quartz.started()
   const validateMs = Math.round(performance.now() - validateAt)
   const snapshotMs = await snapshot(partial)
-  if (quartz.started() !== generation || !quartz.idle()) {
-    // A rebuild began while copying: the copy may hold half-written files.
+  if (!quartz.complete(pending.id)) {
+    // Do not publish on renderer exit or protocol failure during the copy.
     rmSync(partial, { recursive: true, force: true })
     return false
   }
@@ -493,8 +508,8 @@ async function tick() {
     return
   }
   const rev = overlayRevision()
-  // While a batch is in flight the loop polls every second; the batch's own fingerprint is
-  // what gets published, so skip re-walking the vault until it lands.
+  // While a batch is in flight its fingerprint is the one we will publish;
+  // skip re-walking the vault until the batch lands.
   const fp = pending && !fullReason(rev) ? pending.fp : vaultFingerprint()
   // A first sync still downloading looks like a partial vault: wait for the heartbeat.
   if (fp.notes === 0) {
@@ -516,23 +531,34 @@ async function tick() {
   // One batch in flight at a time: the watcher goes idle between batches, so every
   // publish copies a settled output even while the vault keeps changing.
   if (!pending) {
-    const batch = stageChanges(fp)
-    if (batch) pending = { ...batch, fp, since: Date.now(), after: quartz.started() }
+    try {
+      const since = Date.now()
+      const batch = stageChanges(fp)
+      if (batch) pending = { ...batch, fp, since, id: quartz.submit(batch.events) }
+    } catch (error) {
+      forceFull = "staging-failed"
+      throw error
+    }
   }
   if (!pending) {
     status.state = "serving"
     return
   }
   status.state = "building"
-  if (await publishIncremental(fp, rev)) {
+  let published
+  try {
+    published = await publishIncremental(fp, rev)
+  } catch (error) {
+    forceFull = "incremental-publish-failed"
+    throw error
+  }
+  if (published) {
     status.state = "serving"
     prune()
     return
   }
   const waited = Date.now() - pending.since
-  if (quartz.started() === pending.after && quartz.idle() && waited > NO_REBUILD_GRACE) {
-    forceFull = "watch-missed-change"
-  } else if (waited > INCREMENTAL_TIMEOUT) {
+  if (waited > INCREMENTAL_TIMEOUT) {
     forceFull = "incremental-timeout"
   }
   if (forceFull) log("warn", "incremental_fallback", { reason: forceFull, waitedSeconds: Math.round(waited / 1000) })
@@ -631,7 +657,7 @@ while (!stopping) {
   if (status.state === "serving" && !pending) await waitForVaultOrScan()
   else {
     const wait = status.state === "awaiting-setup" || status.state === "waiting-for-first-sync" ? 15_000
-      : pending ? 1_000 : INTERVAL
+      : pending ? 250 : INTERVAL
     await new Promise((r) => setTimeout(r, wait))
   }
 }
