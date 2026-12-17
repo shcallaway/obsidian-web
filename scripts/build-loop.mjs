@@ -508,8 +508,8 @@ async function tick() {
     return
   }
   const rev = overlayRevision()
-  // While a batch is in flight the loop polls every second; the batch's own fingerprint is
-  // what gets published, so skip re-walking the vault until it lands.
+  // While a batch is in flight its fingerprint is the one we will publish;
+  // skip re-walking the vault until the batch lands.
   const fp = pending && !fullReason(rev) ? pending.fp : vaultFingerprint()
   // A first sync still downloading looks like a partial vault: wait for the heartbeat.
   if (fp.notes === 0) {

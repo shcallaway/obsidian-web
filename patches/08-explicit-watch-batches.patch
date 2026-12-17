@@ -5,7 +5,7 @@ index f5816ae..0f3e923 100644
 @@ -227,6 +227,33 @@ async function startWatching(
      lastBuildMs: 0,
    }
- 
+
 +  // obsidian-web owns the staging tree. It finishes every rename/unlink before
 +  // sending a batch and leaves those inputs untouched until publication.
 +  if (process.env.OBSIDIAN_WEB_BATCHES === "1") {
