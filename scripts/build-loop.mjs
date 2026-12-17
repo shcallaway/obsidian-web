@@ -9,7 +9,7 @@ import { dirname, join, relative, sep } from "node:path"
 
 import { startQuartz } from "./quartz-watch.mjs"
 import { readContentIndex, writeSlimContentIndex } from "./slim-content-index.mjs"
-import { snapshotDelta } from "./snapshot-delta.mjs"
+import { applySnapshotDelta, cloneSnapshot } from "./snapshot-delta.mjs"
 
 const env = (k, d) => process.env[k] ?? d
 const DATA = env("DATA_DIR", "/data")
@@ -323,7 +323,12 @@ async function fullBuild(fp, rev, reason) {
   try {
     if (quartz) await quartz.close()
     quartz = null
-    pending = null
+    if (pending) {
+      const abandoned = pending
+      pending = null
+      await abandoned.clone
+      rmSync(abandoned.partial, { recursive: true, force: true })
+    }
     forceFull = null
     const content = stage(fp.entries)
     const output = join(WORK, "quartz-output")
@@ -425,20 +430,19 @@ async function publishIncremental(fp, rev) {
     log("warn", "incremental_invalid", { lingering: lingering.slice(0, 5) })
     return false
   }
-  const name = buildName(Date.now(), fp)
-  const partial = join(SITE, `${name}.partial`)
-  rmSync(partial, { recursive: true, force: true })
   const validateMs = Math.round(performance.now() - validateAt)
-  const outputs = quartz.outputChanges(pending.id)
-  const previous = currentName()
-  if (!previous) throw new Error("Incremental publish has no baseline")
+  const { id, partial, clone } = pending
+  const outputs = quartz.outputChanges(id)
   const snapshotAt = performance.now()
   try {
-    await snapshotDelta(join(SITE, previous), partial, quartz.output, outputs,
-      { timeout: BUILD_TIMEOUT, skipIndex: true })
+    const prepared = await clone
+    if (prepared.error) throw prepared.error
+    if (!quartz.complete(id)) return false
+    applySnapshotDelta(partial, quartz.output, outputs, { skipIndex: true })
     const snapshotMs = Math.round(performance.now() - snapshotAt)
-    if (!quartz.complete(pending.id)) return false
-    publish(fp, rev, pending.since, "incremental", partial, name, index, { validateMs, snapshotMs })
+    const name = buildName(Date.now(), fp)
+    publish(fp, rev, pending.since, "incremental", partial, name, index,
+      { validateMs, snapshotMs, snapshotCloneMs: prepared.ms })
   } finally {
     rmSync(partial, { recursive: true, force: true })
   }
@@ -541,7 +545,19 @@ async function tick() {
     try {
       const since = Date.now()
       const batch = stageChanges(fp)
-      if (batch) pending = { ...batch, fp, since, id: quartz.submit(batch.events) }
+      if (batch) {
+        const previous = currentName()
+        if (!previous) throw new Error("Incremental publish has no baseline")
+        const partial = join(SITE, ".incremental.partial")
+        rmSync(partial, { recursive: true, force: true })
+        const id = quartz.submit(batch.events)
+        // Start the metadata-only clone while Quartz renders. Do not apply any
+        // writes or expose the candidate until this exact batch has acknowledged.
+        const cloneAt = performance.now()
+        const clone = cloneSnapshot(join(SITE, previous), partial, { timeout: INCREMENTAL_TIMEOUT })
+          .then(() => ({ ms: Math.round(performance.now() - cloneAt) }), (error) => ({ error }))
+        pending = { ...batch, fp, since, id, partial, clone }
+      }
     } catch (error) {
       forceFull = "staging-failed"
       throw error

@@ -6,7 +6,7 @@ import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { dirname, join, relative, resolve } from "node:path"
 import { startQuartz } from "./quartz-watch.mjs"
-import { snapshotDelta } from "./snapshot-delta.mjs"
+import { applySnapshotDelta, cloneSnapshot } from "./snapshot-delta.mjs"
 
 const args = process.argv.slice(2)
 if (args.includes("--help") || args.length !== 3) {
@@ -251,10 +251,16 @@ try {
     else await writeFile(asset, label, { flag: type === "add" ? "wx" : "w" })
     const start = performance.now()
     const id = watcher.submit([note, asset].map((file) => ({ path: relative(content, file), type })))
-    await watcher.settle(id, timeout)
-    console.log(JSON.stringify({ label, localSettleMs: Math.round(performance.now() - start) }))
     const candidate = join(temp, `published-${id}`)
-    await snapshotDelta(published, candidate, live, watcher.outputChanges(id), { timeout })
+    const [settled, cloned] = await Promise.allSettled([
+      watcher.settle(id, timeout).then(() => {
+        console.log(JSON.stringify({ label, localSettleMs: Math.round(performance.now() - start) }))
+      }),
+      cloneSnapshot(published, candidate, { timeout }),
+    ])
+    if (settled.status === "rejected") throw settled.reason
+    if (cloned.status === "rejected") throw cloned.reason
+    applySnapshotDelta(candidate, live, watcher.outputChanges(id))
     const unchanged = await manifest(published, false)
     if (unchanged.size !== publishedManifest.size || [...unchanged].some(([key, hash]) => publishedManifest.get(key) !== hash)) {
       throw new Error("Building a snapshot changed the previous publication")

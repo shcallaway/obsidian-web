@@ -5,7 +5,12 @@ import { promisify } from "node:util"
 
 const exec = promisify(execFile)
 
-export async function snapshotDelta(previous, candidate, output, paths, { timeout, skipIndex = false }) {
+// Link only to the immutable published tree, never Quartz's working output.
+export async function cloneSnapshot(previous, candidate, { timeout }) {
+  await exec("cp", ["-al", "--", previous, candidate], { timeout })
+}
+
+export function applySnapshotDelta(candidate, output, paths, { skipIndex = false } = {}) {
   const touched = new Map()
   for (const source of paths) {
     const path = relative(output, source)
@@ -24,9 +29,7 @@ export async function snapshotDelta(previous, candidate, output, paths, { timeou
     }
     touched.set(path, { source, stat })
   }
-  // Link only to the immutable published tree, never Quartz's working output.
   // Do not use copyFile on a hardlinked destination: rename new inodes over it.
-  await exec("cp", ["-al", "--", previous, candidate], { timeout })
   for (const [path, { stat }] of touched) {
     if (stat?.isFile()) continue
     const dest = join(candidate, path)
