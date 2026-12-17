@@ -6,7 +6,7 @@ ops reference: skill `self-hosted-mcp-servers` → `references/obsidian-web.md`.
 
 ```
 Obsidian Sync (E2EE) -- ob sync --continuous (mirror-remote, download only) --> /data/vault
-  build loop (checks the synced tree every 10 seconds): staged changes -> patched Quartz watch
+  build loop (filesystem wake + 10-second safety scan): staged changes -> patched Quartz worker
   -> validate the changed pages and content index -> atomic `/data/site/current` swap.
   Pagefind and link diagnostics follow in one low-priority background job. The previous index
   remains available while the new one is generated; `/status.json` identifies both generations.
@@ -25,7 +25,10 @@ Obsidian Sync (E2EE) -- ob sync --continuous (mirror-remote, download only) --> 
 - `/status.json` (sync and build freshness, note and broken-link counts), `/broken-links.json`, `/health`, `/livez`.
 - Ignored and never synced: `.obsidian/`, `.trash/`, `About Me/`, `Scratch/`.
 
-Every synced change goes through one Quartz watcher, one batch at a time. The pinned
+The build loop hands each complete batch, including changes to the generated home,
+to one long-lived Quartz worker. Quartz acknowledges that exact batch before the
+build loop validates or snapshots it. It does not independently poll the staged tree.
+The pinned
 patch set in [`patches/`](patches/) indexes tag/folder membership, skips unchanged listing
 and redirect outputs, and refreshes notes affected by link, embed, or breadcrumb changes.
 The content index is still rebuilt for graph, explorer, and search consumers. Pagefind
@@ -33,7 +36,7 @@ and link diagnostics still run after publish. A clean render runs at startup, on
 failure or timeout, on overlay changes, and nightly (`RECONCILE_HOUR_UTC`, default 11).
 The previous site remains available until the changed pages and index are ready. Inspect
 `changes_staged`, `quartz_profile`, and `published` (`mode`, `seconds`) to separate
-watcher time from staging and publish time.
+Quartz time from staging and publish time.
 The 404 keeps its HTTP status, shows live build status and retries the original URL for three minutes.
 
 No unit tests (house rule): verify with a build, `node --check` and the live checks in the ops reference.
