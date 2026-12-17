@@ -38,6 +38,15 @@ export function startQuartz({ cwd, content, output, concurrency, profile, log, l
         }
         return // No per-file paths or synchronous writes for the verbose emit trace.
       }
+      const dispatcher = /^\[dispatcher-profile\] (\d+) (\d+) (\d+) (\d+) (\d+)$/.exec(line)
+      if (dispatcher) {
+        if (rebuild) {
+          const [noteTrieMs, generateVirtualMs, folderTrieMs, prepareBodiesMs, dependenciesMs] =
+            dispatcher.slice(1).map(Number)
+          rebuild.dispatcher = { noteTrieMs, generateVirtualMs, folderTrieMs, prepareBodiesMs, dependenciesMs }
+        }
+        return
+      }
       log(line)
       if (/^Watching .+ content files .* using polling \(ready\)/.test(line)) ready = true
       if (line.startsWith("Detected change, rebuilding")) {
@@ -55,6 +64,7 @@ export function startQuartz({ cwd, content, output, concurrency, profile, log, l
           logProfile({
             rebuildMs: Math.round(performance.now() - rebuild.at),
             parseDoneMs: rebuild.parseDoneMs,
+            dispatcher: rebuild.dispatcher,
             emitters: Object.fromEntries(rebuild.emitters),
           })
           rebuild = undefined

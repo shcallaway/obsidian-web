@@ -1,6 +1,27 @@
 --- a/node_modules/@quartz-community/folder-page/dist/index.js
 +++ b/node_modules/@quartz-community/folder-page/dist/index.js
-@@ -2683,8 +2683,12 @@
+@@ -371,12 +371,15 @@
+     return f1Title.localeCompare(f2Title);
+   };
+ }
++// Reuse ICU's locale data instead of constructing a formatter for each listing row.
++const listingDateFormats = new Map();
+ function DateDisplay({ date, locale }) {
+-  return /* @__PURE__ */ jsx("time", { dateTime: date.toISOString(), children: date.toLocaleDateString(locale, {
+-    year: "numeric",
+-    month: "short",
+-    day: "2-digit"
+-  }) });
++  let format = listingDateFormats.get(locale);
++  if (!format) {
++    format = new Intl.DateTimeFormat(locale, { year: "numeric", month: "short", day: "2-digit" });
++    listingDateFormats.set(locale, format);
++  }
++  return /* @__PURE__ */ jsx("time", { dateTime: date.toISOString(), children: format.format(date) });
+ }
+ var PageList = ({
+   cfg,
+@@ -2683,8 +2686,12 @@
    const result = resources.filter((r) => r !== void 0).flat();
    return result.length === 0 ? void 0 : result;
  }
@@ -14,7 +35,7 @@
      const nodeData = node.data;
      if (nodeData) {
        if (nodeData.unlisted === true) return void 0;
-@@ -2699,6 +2703,8 @@
+@@ -2699,6 +2706,8 @@
      }
      return void 0;
    }).filter((page) => page !== void 0);

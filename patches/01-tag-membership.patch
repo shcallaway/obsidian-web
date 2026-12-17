@@ -1,6 +1,27 @@
 --- a/node_modules/@quartz-community/tag-page/dist/index.js
 +++ b/node_modules/@quartz-community/tag-page/dist/index.js
-@@ -2744,16 +2744,9 @@
+@@ -351,12 +351,15 @@
+     return f1Title.localeCompare(f2Title);
+   };
+ }
++// Reuse ICU's locale data instead of constructing a formatter for each listing row.
++const listingDateFormats = new Map();
+ function DateDisplay({ date, locale }) {
+-  return /* @__PURE__ */ jsx("time", { dateTime: date.toISOString(), children: date.toLocaleDateString(locale, {
+-    year: "numeric",
+-    month: "short",
+-    day: "2-digit"
+-  }) });
++  let format = listingDateFormats.get(locale);
++  if (!format) {
++    format = new Intl.DateTimeFormat(locale, { year: "numeric", month: "short", day: "2-digit" });
++    listingDateFormats.set(locale, format);
++  }
++  return /* @__PURE__ */ jsx("time", { dateTime: date.toISOString(), children: format.format(date) });
+ }
+ var PageList = ({
+   cfg,
+@@ -2744,16 +2747,9 @@
  }
  
  // src/util/tags.ts
@@ -19,7 +40,7 @@
  }
  
  // src/components/styles/listPage.scss
-@@ -2765,8 +2758,33 @@
+@@ -2765,8 +2761,33 @@
    const result = resources.filter((r) => r !== void 0).flat();
    return result.length === 0 ? void 0 : result;
  }
@@ -55,7 +76,7 @@
  }
  var TagContent_default = ((opts) => {
    const options = { ...defaultOptions, ...opts };
-@@ -2780,28 +2798,17 @@
+@@ -2780,28 +2801,17 @@
      }
      let tag = simplifySlug(slug.slice("tags/".length));
      if (tag !== "/" && tag.endsWith("/")) tag = tag.slice(0, -1);
@@ -86,7 +107,7 @@
            const listProps = {
              ...props,
              allFiles: pages
-@@ -2811,12 +2818,10 @@
+@@ -2811,12 +2821,10 @@
              limit: options.numPages,
              sort: options?.sort
            });
@@ -101,7 +122,7 @@
            const href = resolveRelative(slug, tagListingPage);
            return /* @__PURE__ */ jsxs("div", { children: [
              /* @__PURE__ */ jsx("h2", { children: /* @__PURE__ */ jsx("a", { class: "internal tag-link", href, children: t }) }),
-@@ -2837,7 +2842,7 @@
+@@ -2837,7 +2845,7 @@
          }) })
        ] });
      } else {
@@ -110,7 +131,7 @@
        const listProps = {
          ...props,
          allFiles: pages
-@@ -2873,6 +2878,7 @@
+@@ -2873,6 +2881,7 @@
      const tags = new Set(
        allFiles.flatMap((data) => data.frontmatter?.tags ?? []).flatMap(getAllSegmentPrefixes)
      );
@@ -118,7 +139,7 @@
      tags.add("index");
      const existingTagSlugs = /* @__PURE__ */ new Set();
      for (const [, file] of content) {
-@@ -2883,7 +2889,7 @@
+@@ -2883,7 +2892,7 @@
      }
      const virtualPages = [];
      for (const tag of tags) {

@@ -214,9 +214,9 @@ async function compare(label, a, b, { normalize = false, startup, seen, coldDiff
 try {
   await build(stock, cold)
   watcher = startQuartz({ cwd: patched, content, output: live, concurrency, profile: true,
-    log: () => {}, logProfile: ({ rebuildMs, parseDoneMs, emitters }) => {
+    log: () => {}, logProfile: ({ rebuildMs, parseDoneMs, dispatcher, emitters }) => {
       const writes = Object.fromEntries(Object.entries(emitters).map(([name, stats]) => [name, stats.files]))
-      console.log(JSON.stringify({ rebuildMs, parseDoneMs, writes }))
+      console.log(JSON.stringify({ rebuildMs, parseDoneMs, dispatcher, writes }))
     } })
   await watcher.settle(null, timeout)
   const coldComparison = await compare("stock full vs patched startup", cold, live, { normalize: true })

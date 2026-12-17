@@ -11,7 +11,7 @@ index ccb8ebc..5e851a0 100644
          const dotIdx = transcludeTarget.lastIndexOf(".")
          const slashIdx = transcludeTarget.lastIndexOf("/")
 diff --git a/quartz/plugins/pageTypes/dispatcher.ts b/quartz/plugins/pageTypes/dispatcher.ts
-index 42a6481..ee63fb7 100644
+index 42a6481..6af2f36 100644
 --- a/quartz/plugins/pageTypes/dispatcher.ts
 +++ b/quartz/plugins/pageTypes/dispatcher.ts
 @@ -1,4 +1,4 @@
@@ -68,7 +68,7 @@ index 42a6481..ee63fb7 100644
        const htmlAst = fromHtml(htmlString, { fragment: true }) as HtmlRoot
        ve.vfile.data.htmlAst = htmlAst
      } catch {
-@@ -354,184 +351,137 @@ function populateVirtualPageHtmlAst(
+@@ -354,184 +351,149 @@ function populateVirtualPageHtmlAst(
    return virtualEntries.filter((ve) => !failed.has(ve))
  }
  
@@ -183,11 +183,17 @@ index 42a6481..ee63fb7 100644
 +    const cfg = ctx.cfg.configuration
 +    const allFiles = content.map((c) => c[1].data)
 +    const treeTransforms = pageTypes.flatMap((pt) => pt.treeTransforms?.(ctx) ?? [])
++    const timing = ctx.argv.verbose && changeEvents !== undefined
++    const started = timing ? performance.now() : 0
 +    ctx.trie = trieFromAllFiles(allFiles)
++    const generating = timing ? performance.now() : 0
 +    const virtual = await generateVirtualPages(pageTypes, content, ctx, defaults, byPageType)
++    const generated = timing ? performance.now() : 0
 +    ctx.trie = folderTrie(allFiles, virtual)
 +    const all = [...allFiles, ...virtual.map((entry) => entry.vfile.data)]
++    const preparing = timing ? performance.now() : 0
 +    const entries = populateVirtualPageHtmlAst(virtual, ctx, all, resources, content)
++    const prepared = timing ? performance.now() : 0
 +    const current = new Map<FullSlug, PageState>()
 +    const changed = new Set(changeEvents?.flatMap((event) => event.file?.data.relativePath ?? []) ?? [])
 +    const first = new Map<FullSlug, InputToken>()
@@ -249,6 +255,12 @@ index 42a6481..ee63fb7 100644
 +      if (!file.slug) continue
 +      if (seen.has(file.slug)) duplicates.add(file.slug)
 +      seen.add(file.slug)
++    }
++    if (timing) {
++      const ms = (duration: number) => Math.round(duration)
++      const durations = [generating - started, generated - generating, preparing - generated,
++        prepared - preparing, performance.now() - prepared]
++      console.log(`[dispatcher-profile] ${durations.map(ms).join(" ")}`)
 +    }
 +    async function emit(slug: FullSlug, tree: ProcessedContent[0], data: FileData,
 +      layout: FullPageLayout, key?: FileData | string) {
