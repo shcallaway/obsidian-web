@@ -14,8 +14,8 @@ const STATE = `${DATA}/state`
 const OB = process.env.OB_BIN ?? "ob"
 const VAULT_NAME = process.env.VAULT_NAME ?? ""
 const VAULT_PASSWORD = process.env.VAULT_PASSWORD ?? ""
-const EXCLUDED = process.env.SYNC_EXCLUDED_FOLDERS ?? "Me/Memory,Scratch"
-const FILE_TYPES = process.env.SYNC_FILE_TYPES ?? "image,pdf"
+const EXCLUDED = process.env.SYNC_EXCLUDED_FOLDERS ?? ""
+const FILE_TYPES = process.env.SYNC_FILE_TYPES ?? "image,audio,video,pdf,unsupported"
 const PORT = Number(process.env.SETUP_PORT ?? "8081")
 const env = { ...process.env, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME ?? `${DATA}/config` }
 

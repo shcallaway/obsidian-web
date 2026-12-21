@@ -9,9 +9,10 @@ STATE_DIR="${STATE_DIR:-/data/state}"
 mkdir -p "$STATE_DIR"
 
 # Re-assert the settings on every start so a drifted config cannot become bidirectional.
+# The viewer shows everything: no excluded folders (only Obsidian's own .obsidian/.trash stay out).
 ob sync-config --path "$VAULT_DIR" --mode mirror-remote \
-  --excluded-folders "${SYNC_EXCLUDED_FOLDERS:-Me/Memory,Scratch}" \
-  --file-types "${SYNC_FILE_TYPES:-image,pdf}" --json >/dev/null || {
+  --excluded-folders "${SYNC_EXCLUDED_FOLDERS:-}" \
+  --file-types "${SYNC_FILE_TYPES:-image,audio,video,pdf,unsupported}" --json >/dev/null || {
   echo '{"level":"error","event":"sync_config_failed"}'
   exit 1
 }

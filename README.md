@@ -24,7 +24,8 @@ Obsidian Sync (E2EE) -- ob sync --continuous (mirror-remote, download only) --> 
   itself once linked). `scripts/smoke.mjs`: synthetic-vault feature, live-edit and delete check (`npm run build`).
 - Endpoints: `/status.json` (sync and index freshness, note and unresolved-link counts), `/broken-links.json`,
   `/health`, `/livez`.
-- Ignored and never synced: `.obsidian/`, `.trash/`, `Me/Memory/`, `Scratch/`.
+- The viewer shows every note and attachment in the vault. Only Obsidian's own `.obsidian/` and `.trash/` are left out, and
+  no folder is excluded from sync (`SYNC_EXCLUDED_FOLDERS` stays empty; all attachment types are synced).
 - Logs are one JSON line per event (`index_ready`, `vault_change`, `search_passages`, `stats`, `slow_request`), counts and
   timings only, never note paths or text. Railway shows them under `attributes`, not `message`.
 
