@@ -37,7 +37,7 @@ RUN cd /opt/quartz && \
 # obsidian-headless, pagefind and the two font packages, pinned by package.json + lockfile.
 WORKDIR /opt/obsidian-web
 COPY package.json package-lock.json ./
-RUN npm ci --no-audit --no-fund && npm cache clean --force
+RUN npm ci --no-audit --no-fund --omit=dev && npm cache clean --force
 
 # ---- runtime
 FROM --platform=linux/amd64 node:22-bookworm-slim
@@ -94,6 +94,7 @@ COPY s6/services.d /etc/services.d
 ENV S6_BEHAVIOUR_IF_STAGE2_FAILS=2 \
   S6_CMD_WAIT_FOR_SERVICES_MAXTIME=0 \
   XDG_CONFIG_HOME=/data/config \
+  APP_PORT=8082 \
   TS_TAILNET_SUFFIX=siamese-chromatic.ts.net \
   QUARTZ_TRACK_NOTE_DEPENDENCIES=1 \
   TZ=America/Los_Angeles

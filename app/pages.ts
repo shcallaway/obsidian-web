@@ -187,15 +187,15 @@ function snippetFor(v: Vault, from: Note, target: Note): string {
       const r = v.resolve(t.target, from.path);
       if (r.kind === "note" && r.note?.path === target.path) {
         const plain = toks
-          .map((x) => (x.t === "link" ? `\u0001${x.label || x.target || x.anchor}\u0002` : x.t === "text" ? x.v : x.t === "tag" ? `#${x.v}` : x.v))
+          .map((x) => (x.t === "link" ? `\uE000${x.label || x.target || x.anchor}\uE001` : x.t === "text" ? x.v : x.t === "tag" ? `#${x.v}` : x.v))
           .join("")
           .replace(/^[\s>*+\-\d.]+\[?[ xX]?\]?\s*/, "")
           .replace(/[*_`]/g, "");
-        const i = plain.indexOf("\u0001");
+        const i = plain.indexOf("\uE000");
         const start = Math.max(0, i - 90);
         let cut = plain.slice(start, start + 260);
         if (start > 0) cut = `…${cut}`;
-        return esc(cut).replace(/\u0001/g, "<b>").replace(/\u0002/g, "</b>").replace(/\u0001|\u0002/g, "");
+        return esc(cut).replace(/\uE000/g, "<b>").replace(/\uE001/g, "</b>").replace(/\uE000|\uE001/g, "");
       }
     }
   }
@@ -211,7 +211,7 @@ export function notePage(v: Vault, note: Note): { html: string; rendered: Render
   if (note.status) metaBits.push(esc(note.status));
   const tagHtml = note.tags.map((t) => `<a class="tag" href="/tags/${esc(slugTag(t))}">#${esc(t)}</a>`).join("");
   metaBits.push(`<a href="${esc(obsidianUrl(note.path))}">Open in Obsidian</a>`);
-  const meta = `<p class="meta">${metaBits.join('<span class="sep">·</span>')}${tagHtml ? `<span class="sep">·</span>${tagHtml}` : ""}</p>`;
+  const meta = `<p class="meta">${metaBits.join('<span class="sep">·</span>')}${tagHtml ? `<span class="tags">${tagHtml}</span>` : ""}</p>`;
   const props = Object.entries(note.props).filter(([k, val]) => !HIDDEN_PROPS.has(k.toLowerCase()) && val !== null && val !== "" && !(Array.isArray(val) && val.length === 0));
   const propsHtml = props.length
     ? `<dl class="props">${props.map(([k, val]) => `<dt>${esc(k)}</dt><dd>${propValue(val, v, note)}</dd>`).join("")}</dl>`

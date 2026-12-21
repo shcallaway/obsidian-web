@@ -261,8 +261,12 @@ svg.ic {
   margin: 0 0.5rem;
   opacity: 0.6;
 }
+.meta .tags {
+  display: block;
+  margin-top: 0.375rem;
+}
 .meta .tag {
-  margin-right: 0.5rem;
+  margin-right: 0.625rem;
 }
 .toc {
   position: sticky;
@@ -984,4 +988,12 @@ pre.mermaid[data-processed] {
 .pal-q input::-webkit-search-decoration {
   appearance: none;
   display: none;
+}
+.gui-prose a.embed-src,
+.gui-prose a.img-link,
+.gui-prose a.embed-loop {
+  text-decoration: none;
+}
+.gui-prose a.embed-src {
+  color: var(--muted-foreground);
 }

@@ -4,7 +4,7 @@
 import { slugHeading, HeadingSlugger, slugTag } from "@quartz-community/utils";
 import type { Element, Root as HRoot } from "hast";
 import type { Blockquote, Html, Paragraph, PhrasingContent, Root, RootContent, Text } from "mdast";
-import { toString } from "mdast-util-to-string";
+import { toString as mdText } from "mdast-util-to-string";
 import rehypeParse from "rehype-parse";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
@@ -254,7 +254,7 @@ function selectSection(tree: Root, anchor: string): RootContent[] {
     return [k];
   }
   const want = slugHeading(anchor.split("#").pop() ?? anchor);
-  const start = kids.findIndex((k) => k.type === "heading" && slugHeading(toString(k)) === want);
+  const start = kids.findIndex((k) => k.type === "heading" && slugHeading(mdText(k)) === want);
   if (start === -1) return [];
   const depth = (kids[start] as { depth: number }).depth;
   let end = start + 1;
@@ -265,7 +265,7 @@ function selectSection(tree: Root, anchor: string): RootContent[] {
 function endsWithBlockId(node: RootContent, id: string): boolean {
   const own = (n: RootContent): boolean => {
     if (n.type === "paragraph" || n.type === "tableRow") {
-      const m = BLOCK_ID_RE.exec(toString(n));
+      const m = BLOCK_ID_RE.exec(mdText(n));
       return !!m && m[1]!.toLowerCase() === id;
     }
     if (n.type === "blockquote" || n.type === "listItem" || n.type === "list") {
@@ -431,7 +431,7 @@ export function renderMarkdown(vault: Vault, note: Note, src: string): Rendered 
   const tree = front.parse(stripComments(body)) as Root;
   // The page shows the title above the note: drop a first heading that repeats it.
   const first = tree.children[0];
-  if (first?.type === "heading" && first.depth === 1 && toString(first).trim().toLowerCase() === note.title.trim().toLowerCase()) tree.children.shift();
+  if (first?.type === "heading" && first.depth === 1 && mdText(first).trim().toLowerCase() === note.title.trim().toLowerCase()) tree.children.shift();
   transform(tree, ctx);
   const file = new VFile();
   file.data.ctx = ctx;

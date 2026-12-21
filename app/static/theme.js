@@ -1,4 +1,6 @@
 try {
-  var t = localStorage.getItem("theme");
+  const t = localStorage.getItem("theme");
   if (t === "dark" || t === "light") document.documentElement.classList.add(t);
-} catch (e) {}
+} catch (e) {
+  // storage blocked: follow the system theme
+}

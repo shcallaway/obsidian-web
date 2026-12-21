@@ -76,11 +76,12 @@ export function matchTitles(items, f, limit = 8) {
       return s * mult - hay.length * 0.01;
     };
     best = score(title, 1);
+    const titleHit = best > 0;
     for (const a of item[5]) {
       const s = score(a.toLowerCase(), 0.95);
       if (s > best) {
         best = s;
-        alias = a;
+        if (!titleHit) alias = a;
       }
     }
     if (best === 0) {

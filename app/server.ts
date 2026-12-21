@@ -226,12 +226,35 @@ const HIDDEN = (p: string) => p.startsWith("About Me/") || p.startsWith("Scratch
 async function runPassages(q: string, params: URLSearchParams): Promise<{ rows: SearchRow[]; error?: string; ms: number }> {
   const since = Number(params.get("since") ?? "0");
   const tag = params.get("tag");
+  // The palette types lower-case filters; vault-cortex matches folder and type with their real spelling.
+  const wantFolder = (params.get("folder") ?? "").toLowerCase();
+  let folder: string | undefined;
+  if (wantFolder) {
+    for (const f of vault.folders.values()) {
+      if (f.path.toLowerCase() === wantFolder || f.name.toLowerCase() === wantFolder) {
+        folder = f.path;
+        break;
+      }
+    }
+    folder ??= params.get("folder") ?? undefined;
+  }
+  const wantType = (params.get("type") ?? "").toLowerCase();
+  let type: string | undefined;
+  if (wantType) {
+    for (const n of vault.notes.values()) {
+      if (n.type && n.type.toLowerCase() === wantType) {
+        type = n.type;
+        break;
+      }
+    }
+    type ??= params.get("type") ?? undefined;
+  }
   const res = await passageSearch(
     q,
     {
-      folder: params.get("folder") ?? undefined,
+      folder,
       tags: tag ? tag.split(",").filter(Boolean) : undefined,
-      type: params.get("type") ?? undefined,
+      type,
       modifiedAfter: since > 0 ? new Date(since).toISOString().slice(0, 10) : undefined,
     },
     14,

@@ -8,7 +8,7 @@ import { basename, dirname, join, posix } from "node:path";
 import { slugHeading, slugTag, slugifyFilePath as slugify, simplifySlug } from "@quartz-community/utils";
 import type { FilePath } from "@quartz-community/utils";
 import type { Root } from "mdast";
-import { toString } from "mdast-util-to-string";
+import { toString as mdText } from "mdast-util-to-string";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
@@ -132,7 +132,7 @@ export function parseNote(path: string, src: string, mtimeMs: number, size: numb
   };
   visit(tree, (node, _i, parent) => {
     if (node.type === "heading") {
-      const text = toString(node);
+      const text = mdText(node);
       const base = slugHeading(text);
       const n = idCount.get(base) ?? 0;
       idCount.set(base, n + 1);
@@ -276,7 +276,7 @@ export class Vault {
   private listFiles(): Map<string, { m: number; s: number }> {
     const out = new Map<string, { m: number; s: number }>();
     const walk = (rel: string) => {
-      let entries;
+      let entries: import("node:fs").Dirent[];
       try {
         entries = readdirSync(join(this.root, rel), { withFileTypes: true });
       } catch {
@@ -572,7 +572,7 @@ export class Vault {
     const exact = this.byPathLower.get(lower);
     if (exact) return { kind: "note", note: exact };
     const cands = lower.includes("/") ? this.bySuffix.get(lower) : this.byBase.get(lower);
-    const pick = cands && cands.length ? pickNearest(cands, fromDir) : undefined;
+    const pick = cands?.length ? pickNearest(cands, fromDir) : undefined;
     if (pick) return { kind: "note", note: pick };
     return { kind: "none" };
   }

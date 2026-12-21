@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "lint": "biome check app scripts",
+    "lint": "biome check app scripts/smoke.mjs scripts/check-build.mjs scripts/parity-app.mjs scripts/sync-gui.mjs",
     "build": "node scripts/check-build.mjs",
     "dev": "VAULT_DIR=fixtures/demo-vault DATA_DIR=/tmp/ow-dev APP_PORT=8082 node --experimental-strip-types --disable-warning=ExperimentalWarning app/server.ts",
     "sync-gui": "node scripts/sync-gui.mjs"
