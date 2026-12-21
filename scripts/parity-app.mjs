@@ -138,10 +138,16 @@ if (q) {
     onlyQtot += oq; onlyAtot += oa
     const qt = new Set((entry.tags ?? []).map(String))
     let sub = true
-    for (const t of qt) if (!vault.tags.get(t)?.has(note.path)) { sub = false; inc(tagDiff, /[A-Z]/.test(t) ? "upper" : t.includes("/") ? "nested" : "plain") }
+    for (const t of qt) if (!vault.tags.get(t)?.has(note.path)) {
+      sub = false
+      const keys = Object.keys(note.props)
+      const raw = JSON.stringify(note.props.tags ?? note.props.tag ?? "")
+      const inline = (note.tags ?? []).some((x) => x.toLowerCase() === t.toLowerCase())
+      inc(tagDiff, [t.includes("/") ? "nested" : "plain", `keys:${keys.filter((k) => /^tags?$/i.test(k)).join("+") || "none"}`, `fmType:${Array.isArray(note.props.tags) ? "array" : typeof note.props.tags}`, `caseOnly:${inline}`, `inProps:${JSON.stringify(note.props).toLowerCase().includes(t.toLowerCase())}`, `rawHasComma:${raw.includes(",") && !Array.isArray(note.props.tags)}`, `hasSpace:${/\s/.test(t)}`, `nonAscii:${/[^\x00-\x7f]/.test(t)}`].join(" "))
+    }
     if (sub) tagEq++; else tagMismatch++
   }
-  say({ event: "links", quartzNotes: notes, matchedInApp: inApp, unmatched: top(unmatched, 20), linkSetsEqual: linkEq, linksOnlyInQuartz: onlyQtot, linksOnlyInApp: onlyAtot, onlyQuartzKinds: top(diff, 16), quartzTagsAllPresentInApp: tagEq, tagMismatch, tagDiff })
+  say({ event: "links", quartzNotes: notes, matchedInApp: inApp, unmatched: top(unmatched, 20), linkSetsEqual: linkEq, linksOnlyInQuartz: onlyQtot, linksOnlyInApp: onlyAtot, onlyQuartzKinds: top(diff, 16), quartzTagsAllPresentInApp: tagEq, tagMismatch, tagDiff: top(tagDiff, 14) })
 } else say({ event: "links", skipped: "no Quartz content index" })
 if (SKIP_RENDER) { say({ event: "done" }); process.exit(0) }
 
