@@ -36,7 +36,7 @@ try {
   }
   check("health is up", (await get("/health")).status === 200)
   const st = await (await get("/status.json")).json()
-  check("status reports serving or setup state", typeof st.state === "string" && st.build.notes === 11, `${st.build.notes} notes`)
+  check("status reports serving or setup state", typeof st.state === "string" && st.build.notes === 13, `${st.build.notes} notes`)
 
   const plan = "/projects/home-lab/home-lab-backup-plan"
   const html = await text(plan)
@@ -67,11 +67,11 @@ try {
   check("tag inside square brackets is a tag", (await get("/tags/bracketed-tag")).status === 200)
   check("accented url", (await get("/reference/caf%C3%A9-notes/cr%C3%A8me-br%C3%BBl%C3%A9e")).status === 200)
   check("asset served with type", (await get("/attachments/diagram.png")).headers.get("content-type") === "image/png")
-  check("private folders hidden", (await get("/about-me/private")).status === 404 && (await get("/scratch/draft")).status === 404)
+  check("no folder is hidden", (await get("/about-me/private")).status === 200 && (await get("/scratch/draft")).status === 200)
   const miss = await get("/projects/home-lab/nas-setupp")
   const missText = await miss.text()
   check("missing page is a 404 that offers the nearest note", miss.status === 404 && missText.includes("NAS setup"))
-  check("titles index", (await (await get("/_/titles.json")).json()).items.length === 11)
+  check("titles index", (await (await get("/_/titles.json")).json()).items.length === 13)
   const sec = (await get(plan)).headers
   check("security headers", sec.get("x-robots-tag")?.includes("noindex") && sec.get("referrer-policy") === "no-referrer" && sec.get("content-security-policy")?.includes("script-src 'self'"))
   check("broken links report", (await (await get("/broken-links.json")).json()).summary.broken === 3)

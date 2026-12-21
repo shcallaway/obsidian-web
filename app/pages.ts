@@ -135,7 +135,7 @@ function folderCrumbs(folderPath: string, last?: string): string {
 
 const obsidianUrl = (path: string) => `obsidian://open?vault=${encodeURIComponent(VAULT_NAME())}&file=${encodeURIComponent(path.replace(/\.md$/, ""))}`;
 
-const HIDDEN_PROPS = new Set(["tags", "tag", "aliases", "alias", "title", "cssclasses", "cssclass", "permalink", "publish", "created", "modified", "date", "updated", "type", "status", "unlisted"]);
+const HIDDEN_PROPS = new Set(["tags", "tag", "aliases", "alias", "title", "cssclasses", "cssclass", "permalink", "publish", "created", "modified", "date", "updated", "type", "status"]);
 
 function propValue(v: unknown, vault: Vault, from: Note): string {
   if (Array.isArray(v)) return v.map((x) => propValue(x, vault, from)).join(", ");
@@ -252,14 +252,14 @@ export function homePage(v: Vault): string {
 export function folderPage(v: Vault, f: FolderNode): string {
   const subs = [...f.folders].map((p) => v.folders.get(p)!).sort((a, b) => a.name.localeCompare(b.name));
   const cards = subs.map((s) => `<a href="${esc(folderUrl(s.path))}"><span>${esc(s.name)}</span><span class="n">${s.total}</span></a>`).join("");
-  const notes = [...f.notes].filter((n) => !n.unlisted).sort((a, b) => (b.modified ?? b.mtimeMs) - (a.modified ?? a.mtimeMs));
+  const notes = [...f.notes].sort((a, b) => (b.modified ?? b.mtimeMs) - (a.modified ?? a.mtimeMs));
   const parent = f.path.includes("/") ? f.path.slice(0, f.path.lastIndexOf("/")) : "";
   const body = `<h1 class="page-title">${esc(f.name)}</h1><p class="meta">${f.total} ${f.total === 1 ? "note" : "notes"}</p>${cards ? `<div class="cards">${cards}</div>` : ""}${notes.length ? listRows(notes, false) : subs.length ? "" : '<p class="state">This folder is empty.</p>'}`;
   return layout({ title: `${f.name} · ${VAULT_NAME()}`, vault: v, body, currentFolder: f.path, crumbs: folderCrumbs(parent) });
 }
 
 export function tagPage(v: Vault, tag: string, paths: Set<string>): string {
-  const notes = [...paths].map((p) => v.notes.get(p)!).filter(Boolean).filter((n) => !n.unlisted).sort((a, b) => (b.modified ?? b.mtimeMs) - (a.modified ?? a.mtimeMs));
+  const notes = [...paths].map((p) => v.notes.get(p)!).filter(Boolean).sort((a, b) => (b.modified ?? b.mtimeMs) - (a.modified ?? a.mtimeMs));
   const children = [...v.tags.keys()].filter((t) => t.startsWith(`${tag}/`) && t.split("/").length === tag.split("/").length + 1).sort();
   const sub = children.map((t) => `<a href="/tags/${esc(slugTag(t))}"><span>#${esc(t.split("/").pop()!)}</span><span class="n">${v.tags.get(t)!.size}</span></a>`).join("");
   const body = `<h1 class="page-title">#${esc(tag)}</h1><p class="meta">${notes.length} ${notes.length === 1 ? "note" : "notes"}</p>${sub ? `<div class="cards">${sub}</div>` : ""}${listRows(notes)}`;

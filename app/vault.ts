@@ -41,7 +41,6 @@ export interface Note {
   size: number;
   created: number | null;
   modified: number | null;
-  unlisted: boolean;
   type: string;
   status: string;
 }
@@ -57,10 +56,6 @@ export interface Resolved {
   asset?: Asset;
 }
 
-const HIDDEN_TOP = new Set(["About Me", "Scratch"]);
-// Private memory folder (server MEMORY_DIR): never published.
-const HIDDEN_PATHS = ["Me/Memory"];
-const isHiddenPath = (p: string): boolean => HIDDEN_TOP.has(p.split("/")[0]!) || HIDDEN_PATHS.some((h) => p === h || p.startsWith(`${h}/`));
 // The cached index is only valid for the code that wrote it: any change to the parser invalidates it.
 const PARSER_VERSION = createHash("sha1")
   .update(readFileSync(new URL(import.meta.url)))
@@ -189,7 +184,6 @@ export function parseNote(path: string, src: string, mtimeMs: number, size: numb
     size,
     created,
     modified,
-    unlisted: fm.unlisted === true || fm.publish === false,
     type,
     status,
   };
@@ -278,7 +272,7 @@ export class Vault {
     }
   }
 
-  /** Lists files on disk (path, mtime, size). Hidden folders and top-level private folders are skipped. */
+  /** Lists files on disk (path, mtime, size). Only dot-folders (.obsidian, .trash) are skipped. */
   private listFiles(): Map<string, { m: number; s: number }> {
     const out = new Map<string, { m: number; s: number }>();
     const walk = (rel: string) => {
@@ -292,7 +286,6 @@ export class Vault {
         if (e.name.startsWith(".")) continue;
         const p = rel ? `${rel}/${e.name}` : e.name;
         if (e.isDirectory()) {
-          if (isHiddenPath(p)) continue;
           walk(p);
         } else if (e.isFile() || e.isSymbolicLink()) {
           try {
@@ -364,7 +357,6 @@ export class Vault {
     let changed = 0;
     for (const path of paths) {
       if (path.split("/").some((seg) => seg.startsWith("."))) continue;
-      if (isHiddenPath(path)) continue;
       let st: Stats | null = null;
       try {
         st = statSync(join(this.root, path));
@@ -606,7 +598,7 @@ export class Vault {
   }
 
   recent(limit: number): Note[] {
-    const list = [...this.notes.values()].filter((n) => !n.unlisted);
+    const list = [...this.notes.values()];
     list.sort((a, b) => b.mtimeMs - a.mtimeMs);
     return list.slice(0, limit);
   }

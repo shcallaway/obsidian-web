@@ -215,13 +215,12 @@ app.get("/_/events", (c) => {
 // ---- search ----
 app.get("/_/titles.json", (c) => {
   const items = [...vault.notes.values()]
-    .filter((n) => !n.unlisted)
     .map((n) => [n.title, urlOf(n.slug), n.path.includes("/") ? n.path.slice(0, n.path.lastIndexOf("/")) : "", n.modified ?? n.mtimeMs, n.type, n.aliases, n.tags.map((t) => t.toLowerCase())]);
   c.header("Cache-Control", "no-cache");
   return c.json({ gen: vault.generation, items });
 });
 
-const HIDDEN = (p: string) => p.startsWith("About Me/") || p.startsWith("Me/Memory/") || p.startsWith("Scratch/") || p.split("/").some((s) => s.startsWith("."));
+const HIDDEN = (p: string) => p.split("/").some((s) => s.startsWith("."));
 
 async function runPassages(q: string, params: URLSearchParams): Promise<{ rows: SearchRow[]; error?: string; ms: number }> {
   const since = Number(params.get("since") ?? "0");
@@ -286,7 +285,6 @@ app.get("/search", async (c) => {
   const titleRows: SearchRow[] = [];
   if (ql) {
     for (const n of vault.notes.values()) {
-      if (n.unlisted) continue;
       if (n.title.toLowerCase().includes(ql) || n.aliases.some((a) => a.toLowerCase().includes(ql))) titleRows.push({ title: n.title, url: urlOf(n.slug), path: n.path });
       if (titleRows.length >= 12) break;
     }
