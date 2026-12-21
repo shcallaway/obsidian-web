@@ -74,7 +74,13 @@ if (q) {
   const simple = (s) => (s.endsWith("/index") ? s.slice(0, -5) : s === "index" ? "" : s)
   const unmatched = {}
   const diff = {}
-  let notes = 0, inApp = 0, linkEq = 0, onlyQtot = 0, onlyAtot = 0, tagEq = 0, tagMismatch = 0
+  let notes = 0
+  let inApp = 0
+  let linkEq = 0
+  let onlyQtot = 0
+  let onlyAtot = 0
+  let tagEq = 0
+  let tagMismatch = 0
   const tagDiff = {}
   for (const entry of Object.values(q)) {
     if (!entry.filePath || !entry.filePath.endsWith(".md")) continue
@@ -90,7 +96,8 @@ if (q) {
     const ql = new Set((entry.links ?? []).map(simple))
     const al = new Set((vault.resolvedLinks.get(note.path) ?? []).filter((l) => l.to.kind === "note" && !l.ref.embed).map((l) => simple(l.to.note.slug)))
     al.delete(simple(note.slug)); ql.delete(simple(note.slug))
-    let oq = 0, oa = 0
+    let oq = 0
+    let oa = 0
     for (const x of ql) if (!al.has(x)) {
       oq++
       const t = vault.bySlug.get(x) ?? vault.bySlug.get(`${x}/index`) ?? vault.bySlug.get(x.replace(/\/$/, ""))
