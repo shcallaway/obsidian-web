@@ -4,6 +4,7 @@
 // agree with Quartz's content index; render and search latency are measured on the real vault.
 // Usage (inside the container): node --experimental-strip-types scripts/parity-app.mjs <run-id>
 import { createHash } from "node:crypto"
+import { slugifyFilePath } from "@quartz-community/utils"
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { join } from "node:path"
 
@@ -59,10 +60,20 @@ for (const u of urls) {
   const ok = raw === "" || vault.bySlug.has(raw) || vault.bySlug.has(l) || vault.bySlug.has(`${l}/index`) || vault.assetBySlug.has(raw) || vault.assetBySlug.has(l) || vault.aliasToSlug.has(raw) || vault.aliasToSlug.has(l) || (raw === "tags") || (raw.startsWith("tags/")) || folderOk(raw, l)
   if (ok) byKind[u.kind].ok++
   else {
-    const f = u.url === "/" ? "index.html" : null
-    const first = decodeURIComponent(u.url).split("/").filter(Boolean)[0] ?? ""
-    const body = html(raw + ".html") || html(raw + "/index.html")
-    inc(miss, [u.kind, u.url.endsWith("/") ? "dir" : "file", body.includes('http-equiv="refresh"') ? "redirect" : "page", /[A-Z]/.test(raw) ? "upper" : "lower", raw.includes("/") ? "nested" : "root", "top:" + tag(first)].join(" "))
+    const body = html(`${raw}.html`) || html(`${raw}/index.html`)
+    const isRedirect = body.includes('http-equiv="refresh"')
+    let cat = `${u.kind} ${isRedirect ? "redirect" : "page"}`
+    if (isRedirect) {
+      const m = body.match(/url=([^"'>]+)/i)
+      let tgt = ""
+      try { tgt = decodeURIComponent((m?.[1] ?? "").replace(/^(\.\.\/)+|^\.\//, "").replace(/^\/+/, "").replace(/#.*$/, "").replace(/\/+$/, "")) } catch { tgt = "" }
+      const tn = vault.bySlug.get(tgt) ?? vault.bySlug.get(tgt.toLowerCase())
+      const last = raw.split("/").pop().toLowerCase()
+      const aliasHit = tn ? tn.aliases.some((a) => slugifyFilePath(`${a}.md`).toLowerCase() === last) : false
+      const sameDir = tn ? (tn.slug.includes("/") ? tn.slug.slice(0, tn.slug.lastIndexOf("/")).toLowerCase() : "") === (raw.includes("/") ? raw.slice(0, raw.lastIndexOf("/")).toLowerCase() : "") : false
+      cat += ` target:${tn ? "note" : "none"} alias:${aliasHit} sameDir:${sameDir} nestedNote:${tn ? tn.slug.includes("/") : "-"} urlNested:${raw.includes("/")}`
+    }
+    inc(miss, cat)
   }
 }
 say({ event: "urls", pages: byKind.page, assets: byKind.asset, missing: Object.values(miss).reduce((a, b) => a + b, 0), kinds: top(miss, 25) })
@@ -105,18 +116,32 @@ if (q) {
       const isTag = x.startsWith("tags/")
       const isFolder = folderOk(x.replace(/\/$/, ""), x.replace(/\/$/, "").toLowerCase())
       const appRef = (vault.resolvedLinks.get(note.path) ?? []).filter((l) => l.ref.embed).some((l) => l.to.kind === "note" && simple(l.to.note.slug) === x)
-      inc(diff, [t ? "targetIsNote" : isAsset ? "targetIsAsset" : isTag ? "targetIsTag" : isFolder ? "targetIsFolder" : "targetUnknown", appRef ? "appHasAsEmbed" : "-"].join(" "))
+      let feat = ""
+      if (t) {
+        let src = ""
+        try { src = readFileSync(join(VAULT, note.path), "utf8") } catch { src = "" }
+        const fmEnd = src.startsWith("---") ? src.indexOf("\n---", 3) : -1
+        const fm = fmEnd > 0 ? src.slice(0, fmEnd) : ""
+        const body = fmEnd > 0 ? src.slice(fmEnd) : src
+        const base = t.path.slice(t.path.lastIndexOf("/") + 1, -3).toLowerCase()
+        const low = (v) => v.toLowerCase()
+        const inFm = low(fm).includes(base)
+        const wl = low(body).includes(`[[${base}`) || low(body).includes(`/${base}|`) || low(body).includes(`/${base}]]`) || low(body).includes(`/${base}#`)
+        const ml = low(body).includes("](") && (low(body).includes(encodeURI(base)) || low(body).includes(base.replace(/ /g, "%20")))
+        const appRefs = (vault.resolvedLinks.get(note.path) ?? []).filter((l) => low(l.ref.target).includes(base))
+        feat = ` fm:${inFm} wl:${wl} ml:${ml} appRef:${appRefs.length ? appRefs.map((l) => l.to.kind + (l.ref.embed ? "E" : "")).join("+") : "none"} backlinkInApp:${vault.backlinks.get(t.path)?.has(note.path) ?? false}`
+      }
+      inc(diff, [t ? `targetIsNote${feat}` : isAsset ? "targetIsAsset" : isTag ? "targetIsTag" : isFolder ? "targetIsFolder" : "targetUnknown", appRef ? "appHasAsEmbed" : "-"].join(" "))
     }
     for (const x of al) if (!ql.has(x)) oa++
     if (!oq && !oa) linkEq++
     onlyQtot += oq; onlyAtot += oa
     const qt = new Set((entry.tags ?? []).map(String))
-    const frontTags = new Set(note.tags)
     let sub = true
-    for (const t of qt) if (!frontTags.has(t)) { sub = false; inc(tagDiff, /[A-Z]/.test(t) ? "upper" : t.includes("/") ? "nested" : "plain") }
+    for (const t of qt) if (!vault.tags.get(t)?.has(note.path)) { sub = false; inc(tagDiff, /[A-Z]/.test(t) ? "upper" : t.includes("/") ? "nested" : "plain") }
     if (sub) tagEq++; else tagMismatch++
   }
-  say({ event: "links", quartzNotes: notes, matchedInApp: inApp, unmatched: top(unmatched, 20), linkSetsEqual: linkEq, linksOnlyInQuartz: onlyQtot, linksOnlyInApp: onlyAtot, onlyQuartzKinds: top(diff, 10), quartzTagsAllPresentInApp: tagEq, tagMismatch, tagDiff })
+  say({ event: "links", quartzNotes: notes, matchedInApp: inApp, unmatched: top(unmatched, 20), linkSetsEqual: linkEq, linksOnlyInQuartz: onlyQtot, linksOnlyInApp: onlyAtot, onlyQuartzKinds: top(diff, 16), quartzTagsAllPresentInApp: tagEq, tagMismatch, tagDiff })
 } else say({ event: "links", skipped: "no Quartz content index" })
 if (SKIP_RENDER) { say({ event: "done" }); process.exit(0) }
 
