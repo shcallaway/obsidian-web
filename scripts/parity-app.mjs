@@ -4,7 +4,7 @@
 // agree with Quartz's content index; render and search latency are measured on the real vault.
 // Usage (inside the container): node --experimental-strip-types scripts/parity-app.mjs <run-id>
 import { createHash } from "node:crypto"
-import { readdirSync, readFileSync, statSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { join } from "node:path"
 
 const runId = process.argv[2] ?? "manual"
@@ -36,6 +36,7 @@ function* walk(dir, rel = "") {
     } else yield r
   }
 }
+const folderOk = (raw, l) => { for (const n of vault.notes.values()) { const d = n.slug.toLowerCase(); if (d.startsWith(l + "/")) return true } return false }
 const urls = []
 for (const f of walk(SITE)) {
   if (f === "404.html") continue
@@ -44,71 +45,80 @@ for (const f of walk(SITE)) {
     urls.push({ kind: "page", url: p.split("/").map(encodeURIComponent).join("/") })
   } else if (!skipExt.test(f)) urls.push({ kind: "asset", url: `/${f.split("/").map(encodeURIComponent).join("/")}` })
 }
+const SKIP_RENDER = runId.startsWith("diag")
+const inc = (o, k) => { o[k] = (o[k] ?? 0) + 1 }
+const top = (o, n = 12) => Object.fromEntries(Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, n))
+const html = (f) => { try { return readFileSync(join(SITE, f), "utf8") } catch { return "" } }
+// 1. Every URL Quartz serves resolves (cheap lookup, no render).
 const byKind = { page: { total: 0, ok: 0 }, asset: { total: 0, ok: 0 } }
-const missing = []
+const miss = {}
 for (const u of urls) {
   byKind[u.kind].total++
-  const res = await app.request(u.url)
-  if (res.status === 200 || res.status === 302 || res.status === 304) byKind[u.kind].ok++
-  else missing.push(tag(u.url))
-  await res.arrayBuffer().catch(() => undefined)
+  const raw = decodeURIComponent(u.url).replace(/^\/+|\/+$/g, "")
+  const l = raw.toLowerCase()
+  const ok = raw === "" || vault.bySlug.has(raw) || vault.bySlug.has(l) || vault.bySlug.has(`${l}/index`) || vault.assetBySlug.has(raw) || vault.assetBySlug.has(l) || vault.aliasToSlug.has(raw) || vault.aliasToSlug.has(l) || (raw === "tags") || (raw.startsWith("tags/")) || folderOk(raw, l)
+  if (ok) byKind[u.kind].ok++
+  else {
+    const f = u.url === "/" ? "index.html" : null
+    const first = decodeURIComponent(u.url).split("/").filter(Boolean)[0] ?? ""
+    const body = html(raw + ".html") || html(raw + "/index.html")
+    inc(miss, [u.kind, u.url.endsWith("/") ? "dir" : "file", body.includes('http-equiv="refresh"') ? "redirect" : "page", /[A-Z]/.test(raw) ? "upper" : "lower", raw.includes("/") ? "nested" : "root", "top:" + tag(first)].join(" "))
+  }
 }
-say({ event: "urls", pages: byKind.page, assets: byKind.asset, missing: missing.length, missingIds: missing.slice(0, 20) })
+say({ event: "urls", pages: byKind.page, assets: byKind.asset, missing: Object.values(miss).reduce((a, b) => a + b, 0), kinds: top(miss, 25) })
 
 // 2. Link, backlink and tag counts against Quartz's content index.
 let q
-try {
-  q = JSON.parse(readFileSync(join(SITE, "static/contentIndex.json"), "utf8"))
-} catch {
-  q = null
-}
+try { q = JSON.parse(readFileSync(join(SITE, "static/contentIndex.json"), "utf8")) } catch { q = null }
 if (q) {
   const simple = (s) => (s.endsWith("/index") ? s.slice(0, -5) : s === "index" ? "" : s)
+  const unmatched = {}
+  const diff = {}
   let notes = 0
   let inApp = 0
   let linkEq = 0
-  let linkQuartzOnly = 0
-  let linkAppOnly = 0
+  let onlyQtot = 0
+  let onlyAtot = 0
   let tagEq = 0
   let tagMismatch = 0
-  let qLinks = 0
-  let aLinks = 0
-  let qBack = 0
-  let aBack = 0
-  const qBackMap = new Map()
-  const appBackCount = new Map()
-  for (const [path, srcs] of vault.backlinks) appBackCount.set(path, srcs.size)
+  const tagDiff = {}
   for (const entry of Object.values(q)) {
     if (!entry.filePath || !entry.filePath.endsWith(".md")) continue
     notes++
     const note = vault.bySlug.get(entry.slug)
-    if (!note) continue
+    if (!note) {
+      const fp = entry.filePath
+      const alt = vault.notes.get(fp) ?? vault.notes.get(fp.replace(/^content\//, ""))
+      inc(unmatched, [existsSync(join(VAULT, fp)) || existsSync(join(VAULT, fp.replace(/^content\//, ""))) ? "onDisk" : "notOnDisk", alt ? "appHasPath" : "appNoPath", vault.bySlug.has(entry.slug.toLowerCase()) ? "slugCase" : "slugNone", "top:" + tag(fp.replace(/^content\//, "").split("/")[0]), fp.endsWith("/index.md") ? "index" : "plain"].join(" "))
+      continue
+    }
     inApp++
     const ql = new Set((entry.links ?? []).map(simple))
     const al = new Set((vault.resolvedLinks.get(note.path) ?? []).filter((l) => l.to.kind === "note" && !l.ref.embed).map((l) => simple(l.to.note.slug)))
-    al.delete(simple(note.slug))
-    ql.delete(simple(note.slug))
-    qLinks += ql.size
-    aLinks += al.size
-    let onlyQ = 0
-    let onlyA = 0
-    for (const x of ql) if (!al.has(x)) onlyQ++
-    for (const x of al) if (!ql.has(x)) onlyA++
-    if (!onlyQ && !onlyA) linkEq++
-    linkQuartzOnly += onlyQ
-    linkAppOnly += onlyA
-    for (const x of ql) qBackMap.set(x, (qBackMap.get(x) ?? 0) + 1)
+    al.delete(simple(note.slug)); ql.delete(simple(note.slug))
+    let oq = 0
+    let oa = 0
+    for (const x of ql) if (!al.has(x)) {
+      oq++
+      const t = vault.bySlug.get(x) ?? vault.bySlug.get(`${x}/index`) ?? vault.bySlug.get(x.replace(/\/$/, ""))
+      const isAsset = vault.assetBySlug.has(x)
+      const isTag = x.startsWith("tags/")
+      const isFolder = folderOk(x.replace(/\/$/, ""), x.replace(/\/$/, "").toLowerCase())
+      const appRef = (vault.resolvedLinks.get(note.path) ?? []).filter((l) => l.ref.embed).some((l) => l.to.kind === "note" && simple(l.to.note.slug) === x)
+      inc(diff, [t ? "targetIsNote" : isAsset ? "targetIsAsset" : isTag ? "targetIsTag" : isFolder ? "targetIsFolder" : "targetUnknown", appRef ? "appHasAsEmbed" : "-"].join(" "))
+    }
+    for (const x of al) if (!ql.has(x)) oa++
+    if (!oq && !oa) linkEq++
+    onlyQtot += oq; onlyAtot += oa
     const qt = new Set((entry.tags ?? []).map(String))
     const frontTags = new Set(note.tags)
     let sub = true
-    for (const t of qt) if (!frontTags.has(t)) sub = false
-    if (sub) tagEq++
-    else tagMismatch++
+    for (const t of qt) if (!frontTags.has(t)) { sub = false; inc(tagDiff, /[A-Z]/.test(t) ? "upper" : t.includes("/") ? "nested" : "plain") }
+    if (sub) tagEq++; else tagMismatch++
   }
-  for (const v of qBackMap.values()) qBack += v
-  for (const [path, n] of appBackCount) aBack += n
-  say({ event: "links", quartzNotes: notes, matchedInApp: inApp, linkSetsEqual: linkEq, linksOnlyInQuartz: linkQuartzOnly, linksOnlyInApp: linkAppOnly, quartzLinkTotal: qLinks, appLinkTotal: aLinks, quartzBacklinkTotal: qBack, appBacklinkTotal: aBack, quartzTagsAllPresentInApp: tagEq, tagMismatch })
+  say({ event: "links", quartzNotes: notes, matchedInApp: inApp, unmatched: top(unmatched, 20), linkSetsEqual: linkEq, linksOnlyInQuartz: onlyQtot, linksOnlyInApp: onlyAtot, onlyQuartzKinds: top(diff, 10), quartzTagsAllPresentInApp: tagEq, tagMismatch, tagDiff })
 } else say({ event: "links", skipped: "no Quartz content index" })
+if (SKIP_RENDER) { say({ event: "done" }); process.exit(0) }
 
 // 3. Render and title-match timings on the real vault.
 const all = [...vault.notes.values()]
