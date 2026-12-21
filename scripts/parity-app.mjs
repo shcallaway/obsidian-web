@@ -143,11 +143,31 @@ if (q) {
       const keys = Object.keys(note.props)
       const raw = JSON.stringify(note.props.tags ?? note.props.tag ?? "")
       const inline = (note.tags ?? []).some((x) => x.toLowerCase() === t.toLowerCase())
-      inc(tagDiff, [t.includes("/") ? "nested" : "plain", `keys:${keys.filter((k) => /^tags?$/i.test(k)).join("+") || "none"}`, `fmType:${Array.isArray(note.props.tags) ? "array" : typeof note.props.tags}`, `caseOnly:${inline}`, `inProps:${JSON.stringify(note.props).toLowerCase().includes(t.toLowerCase())}`, `rawHasComma:${raw.includes(",") && !Array.isArray(note.props.tags)}`, `hasSpace:${/\s/.test(t)}`, `nonAscii:${/[^ -~]/.test(t)}`].join(" "))
+      let src = ""
+      try { src = readFileSync(join(VAULT, note.path), "utf8") } catch { src = "" }
+      const fmEnd = src.startsWith("---") ? src.indexOf("\n---", 3) : -1
+      const body = fmEnd > 0 ? src.slice(fmEnd + 4) : src
+      let where = "notFound"
+      try {
+      const esc = t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+      const m = new RegExp(`#${esc}(?![\\p{L}\\p{N}_/-])`, "iu").exec(body)
+      if (m) {
+        const before = body.slice(0, m.index)
+        const lineStart = before.lastIndexOf("\n") + 1
+        const lineEnd = body.indexOf("\n", m.index)
+        const line = body.slice(lineStart, lineEnd === -1 ? undefined : lineEnd)
+        const pre = line.slice(0, m.index - lineStart)
+        const fences = (before.match(/^\s{0,3}(```|~~~)/gm) ?? []).length
+        const ticks = (pre.match(/`/g) ?? []).length
+        const ch = m.index === 0 ? "BOL" : /\s/.test(before.at(-1)) ? "space" : /[([{,;>]/.test(before.at(-1)) ? "punct" : "other"
+        where = [`fence:${fences % 2 === 1}`, `inlineCode:${ticks % 2 === 1}`, `before:${ch}`, `heading:${/^#{1,6}\s/.test(line)}`, `table:${line.trimStart().startsWith("|")}`, `quote:${line.trimStart().startsWith(">")}`, `url:${/\S*:\/\/\S*$/.test(pre)}`, `link:${/\[\[[^\]]*$/.test(pre) || /\]\([^)]*$/.test(pre)}`, `comment:${(before.match(/%%/g) ?? []).length % 2 === 1}`, `tagAfterDigits:${/^\d+$/.test(t)}`].join(" ")
+      }
+      } catch { where = "error" }
+      inc(tagDiff, `${t.includes("/") ? "nested" : "plain"} caseOnly:${inline} ${where}`)
     }
     if (sub) tagEq++; else tagMismatch++
   }
-  say({ event: "links", quartzNotes: notes, matchedInApp: inApp, unmatched: top(unmatched, 20), linkSetsEqual: linkEq, linksOnlyInQuartz: onlyQtot, linksOnlyInApp: onlyAtot, onlyQuartzKinds: top(diff, 16), quartzTagsAllPresentInApp: tagEq, tagMismatch, tagDiff: top(tagDiff, 14) })
+  say({ event: "links", quartzNotes: notes, matchedInApp: inApp, unmatched: top(unmatched, 20), linkSetsEqual: linkEq, linksOnlyInQuartz: onlyQtot, linksOnlyInApp: onlyAtot, onlyQuartzKinds: top(diff, 16), quartzTagsAllPresentInApp: tagEq, tagMismatch, tagDiff: top(tagDiff, 24) })
 } else say({ event: "links", skipped: "no Quartz content index" })
 if (SKIP_RENDER) { say({ event: "done" }); process.exit(0) }
 
