@@ -143,7 +143,7 @@ if (q) {
       const keys = Object.keys(note.props)
       const raw = JSON.stringify(note.props.tags ?? note.props.tag ?? "")
       const inline = (note.tags ?? []).some((x) => x.toLowerCase() === t.toLowerCase())
-      inc(tagDiff, [t.includes("/") ? "nested" : "plain", `keys:${keys.filter((k) => /^tags?$/i.test(k)).join("+") || "none"}`, `fmType:${Array.isArray(note.props.tags) ? "array" : typeof note.props.tags}`, `caseOnly:${inline}`, `inProps:${JSON.stringify(note.props).toLowerCase().includes(t.toLowerCase())}`, `rawHasComma:${raw.includes(",") && !Array.isArray(note.props.tags)}`, `hasSpace:${/\s/.test(t)}`, `nonAscii:${/[^\x00-\x7f]/.test(t)}`].join(" "))
+      inc(tagDiff, [t.includes("/") ? "nested" : "plain", `keys:${keys.filter((k) => /^tags?$/i.test(k)).join("+") || "none"}`, `fmType:${Array.isArray(note.props.tags) ? "array" : typeof note.props.tags}`, `caseOnly:${inline}`, `inProps:${JSON.stringify(note.props).toLowerCase().includes(t.toLowerCase())}`, `rawHasComma:${raw.includes(",") && !Array.isArray(note.props.tags)}`, `hasSpace:${/\s/.test(t)}`, `nonAscii:${/[^ -~]/.test(t)}`].join(" "))
     }
     if (sub) tagEq++; else tagMismatch++
   }
