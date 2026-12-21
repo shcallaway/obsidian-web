@@ -138,7 +138,7 @@ export function parseNote(path: string, src: string, mtimeMs: number, size: numb
       idCount.set(base, n + 1);
       headings.push({ depth: node.depth, text, id: n === 0 ? base : `${base}-${n}` });
     } else if (node.type === "text") {
-      if (parent?.type !== "link" && parent?.type !== "linkReference") scanText(node.value);
+      if (parent?.type !== "link") scanText(node.value); // `[#tag]` parses as a link reference, and is still a tag
       const m = BLOCK_ID_RE.exec(node.value);
       if (m && parent && (parent.type === "paragraph" || parent.type === "tableCell")) {
         const last = parent.children[parent.children.length - 1];

@@ -64,6 +64,7 @@ try {
   check("folder note serves at folder url", (await text("/projects/garden/")).includes("A folder note"))
   check("folder listing", (await text("/projects/")).includes("Home lab"))
   check("tag page and nested tag", (await text("/tags/homelab")).includes("NAS setup") && (await get("/tags/homelab/retention")).status === 200)
+  check("tag inside square brackets is a tag", (await get("/tags/bracketed-tag")).status === 200)
   check("accented url", (await get("/reference/caf%C3%A9-notes/cr%C3%A8me-br%C3%BBl%C3%A9e")).status === 200)
   check("asset served with type", (await get("/attachments/diagram.png")).headers.get("content-type") === "image/png")
   check("private folders hidden", (await get("/about-me/private")).status === 404 && (await get("/scratch/draft")).status === 404)
