@@ -37,7 +37,7 @@ RUN cd /opt/quartz && \
 # obsidian-headless, pagefind and the two font packages, pinned by package.json + lockfile.
 WORKDIR /opt/obsidian-web
 COPY package.json package-lock.json ./
-RUN npm ci --no-audit --no-fund && npm cache clean --force
+RUN npm ci --no-audit --no-fund --omit=dev && npm cache clean --force
 
 # ---- runtime
 FROM --platform=linux/amd64 node:22-bookworm-slim
@@ -80,6 +80,8 @@ RUN mkdir -p /opt/quartz/quartz/static/fonts && \
 COPY --chown=node:node package.json /opt/obsidian-web/package.json
 COPY --chown=node:node scripts /opt/obsidian-web/scripts
 COPY --chown=node:node server /opt/obsidian-web/server
+COPY --chown=node:node app /opt/obsidian-web/app
+COPY --chown=node:node fixtures/demo-vault /opt/obsidian-web/fixtures/demo-vault
 COPY quartz.config.yaml custom.scss /opt/obsidian-web/
 COPY quartz-overrides /opt/obsidian-web/quartz-overrides
 COPY web /opt/obsidian-web/web
@@ -94,6 +96,7 @@ COPY s6/services.d /etc/services.d
 ENV S6_BEHAVIOUR_IF_STAGE2_FAILS=2 \
   S6_CMD_WAIT_FOR_SERVICES_MAXTIME=0 \
   XDG_CONFIG_HOME=/data/config \
+  APP_PORT=8082 \
   TS_TAILNET_SUFFIX=siamese-chromatic.ts.net \
   QUARTZ_TRACK_NOTE_DEPENDENCIES=1 \
   TZ=America/Los_Angeles
