@@ -39,7 +39,7 @@ function* walk(dir, rel = "") {
 }
 const folderOk = (raw, l) => { for (const n of vault.notes.values()) { const d = n.slug.toLowerCase(); if (d.startsWith(l + "/")) return true } return false }
 const urls = []
-for (const f of walk(SITE)) {
+for (const f of existsSync(SITE) ? walk(SITE) : []) {
   if (f === "404.html") continue
   if (f.endsWith(".html")) {
     const p = f === "index.html" ? "/" : f.endsWith("/index.html") ? `/${f.slice(0, -10)}/` : `/${f.slice(0, -5)}`
@@ -80,7 +80,7 @@ say({ event: "urls", pages: byKind.page, assets: byKind.asset, missing: Object.v
 
 // 2. Link, backlink and tag counts against Quartz's content index.
 let q
-try { q = JSON.parse(readFileSync(join(SITE, "static/contentIndex.json"), "utf8")) } catch { q = null }
+try { q = JSON.parse(readFileSync(existsSync(join(SITE, "static/contentIndex.json")) ? join(SITE, "static/contentIndex.json") : "/data/state/quartz-reference/contentIndex.json", "utf8")) } catch { q = null }
 if (q) {
   const simple = (s) => (s.endsWith("/index") ? s.slice(0, -5) : s === "index" ? "" : s)
   const unmatched = {}

@@ -4,7 +4,7 @@
 set -eu
 s6-svc -O .
 [[ ${VIEWER_PARITY_RUN:-} =~ ^[a-zA-Z0-9_-]{1,64}$ ]] || exit 0
-until [ -f /data/status/status.json ] && [ -d /data/vault ]; do sleep 5; done
+until [ -d /data/vault/.obsidian ] || [ -n "$(ls -A /data/vault 2>/dev/null)" ]; do sleep 5; done
 sleep 20
 cd /opt/obsidian-web
 exec s6-setuidgid node nice -n 19 node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/parity-app.mjs "$VIEWER_PARITY_RUN"

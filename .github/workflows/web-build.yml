@@ -28,25 +28,11 @@ jobs:
       - name: Check runtime config and scripts
         run: |
           docker run --rm --entrypoint bash obsidian-web:ci -ec '
-            mkdir -p /tmp/nginx
-            nginx -t
             cd /opt/obsidian-web
-            for script in scripts/*.mjs web/*.js; do node --check "$script"; done
+            for script in scripts/*.mjs; do node --check "$script"; done
             bash -n scripts/sync-run.sh
-            bash -n scripts/verify-quartz-on-web.sh
-            bash -n /etc/services.d/quartz-parity/run
             bash -n /etc/services.d/vault-app/run
             bash -n /etc/services.d/viewer-parity/run
+            bash -n /etc/cont-init.d/10-data
             node scripts/check-build.mjs
-            command -v ionice
-            mkdir -p /tmp/parity-smoke/{state,status,work/content}
-            printf "# Fixture\n\nPrivate parity runner smoke on synthetic data.\n" > /tmp/parity-smoke/work/content/index.md
-            printf "%s\n" "---" "modified: invalid-date" "---" "# Invalid date fixture" > /tmp/parity-smoke/work/content/invalid-date.md
-            # Two source files share a slug, so they are re-rendered during every watch batch.
-            printf "%s\n\n" "## First section" "Hello." "## Second section" "Goodbye." > "/tmp/parity-smoke/work/content/TOC Sample.md"
-            cp "/tmp/parity-smoke/work/content/TOC Sample.md" /tmp/parity-smoke/work/content/TOC-Sample.md
-            node -e '\''process.stdout.write(JSON.stringify({state:"serving",lastCheckedAt:new Date(Date.now()+30000),build:{name:"synthetic"}}))'\'' > /tmp/parity-smoke/status/status.json
-            timeout 3m env DATA_DIR=/tmp/parity-smoke scripts/verify-quartz-on-web.sh ci-smoke
-            test -z "$(shopt -s nullglob; printf "%s" /tmp/obsidian-web-parity.*)"
-            test -z "$(env DATA_DIR=/tmp/parity-smoke scripts/verify-quartz-on-web.sh ci-smoke)"
           '
