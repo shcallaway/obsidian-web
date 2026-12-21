@@ -10,7 +10,7 @@ mkdir -p "$STATE_DIR"
 
 # Re-assert the settings on every start so a drifted config cannot become bidirectional.
 ob sync-config --path "$VAULT_DIR" --mode mirror-remote \
-  --excluded-folders "${SYNC_EXCLUDED_FOLDERS:-About Me,Scratch}" \
+  --excluded-folders "${SYNC_EXCLUDED_FOLDERS:-Me/Memory,Scratch}" \
   --file-types "${SYNC_FILE_TYPES:-image,pdf}" --json >/dev/null || {
   echo '{"level":"error","event":"sync_config_failed"}'
   exit 1

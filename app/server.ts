@@ -221,7 +221,7 @@ app.get("/_/titles.json", (c) => {
   return c.json({ gen: vault.generation, items });
 });
 
-const HIDDEN = (p: string) => p.startsWith("About Me/") || p.startsWith("Scratch/") || p.split("/").some((s) => s.startsWith("."));
+const HIDDEN = (p: string) => p.startsWith("About Me/") || p.startsWith("Me/Memory/") || p.startsWith("Scratch/") || p.split("/").some((s) => s.startsWith("."));
 
 async function runPassages(q: string, params: URLSearchParams): Promise<{ rows: SearchRow[]; error?: string; ms: number }> {
   const since = Number(params.get("since") ?? "0");
