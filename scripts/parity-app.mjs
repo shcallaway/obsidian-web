@@ -18,6 +18,7 @@ const r1 = (n) => Math.round(n * 10) / 10
 const tag = (s) => createHash("sha256").update(s).digest("hex").slice(0, 8)
 
 const { app, vault } = await import("../app/server.ts")
+const { tokenize } = await import("../app/obsidian.ts")
 const { initRenderer, renderCached } = await import("../app/markdown.ts")
 const { matchTitles, parseQuery } = await import("../app/static/match.js")
 const { passageSearch, cortexConfigured } = await import("../app/cortex.ts")
@@ -150,19 +151,25 @@ if (q) {
       let where = "notFound"
       try {
       const esc = t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-      const m = new RegExp(`#${esc}(?![\\p{L}\\p{N}_/-])`, "iu").exec(body)
+      const re = new RegExp(`#${esc}(?![\\p{L}\\p{N}_/-])`, "giu")
+      const all = [...body.matchAll(re)]
+      const m = all.find((x) => x.index === 0 || /\s/.test(body[x.index - 1])) ?? all[0]
       if (m) {
-        const before = body.slice(0, m.index)
-        const lineStart = before.lastIndexOf("\n") + 1
+        const lineStart = body.lastIndexOf("\n", m.index) + 1
         const lineEnd = body.indexOf("\n", m.index)
         const line = body.slice(lineStart, lineEnd === -1 ? undefined : lineEnd)
-        const pre = line.slice(0, m.index - lineStart)
+        const bc = m.index === 0 ? "BOL" : body[m.index - 1]
+        const prevChar = /[\p{L}\p{N}]/u.test(bc) ? "alnum" : /\s/.test(bc) ? "space" : bc
+        const before = body.slice(0, m.index)
         const fences = (before.match(/^\s{0,3}(```|~~~)/gm) ?? []).length
-        const ticks = (pre.match(/`/g) ?? []).length
-        const ch = m.index === 0 ? "BOL" : /\s/.test(before.at(-1)) ? "space" : /[([{,;>]/.test(before.at(-1)) ? "punct" : "other"
-        where = [`fence:${fences % 2 === 1}`, `inlineCode:${ticks % 2 === 1}`, `before:${ch}`, `heading:${/^#{1,6}\s/.test(line)}`, `table:${line.trimStart().startsWith("|")}`, `quote:${line.trimStart().startsWith(">")}`, `url:${/\S*:\/\/\S*$/.test(pre)}`, `link:${/\[\[[^\]]*$/.test(pre) || /\]\([^)]*$/.test(pre)}`, `comment:${(before.match(/%%/g) ?? []).length % 2 === 1}`, `tagAfterDigits:${/^\d+$/.test(t)}`].join(" ")
+        const tokHit = tokenize(body).some((x) => x.t === "tag" && x.v.toLowerCase() === t.toLowerCase())
+        const lineTokHit = tokenize(line).some((x) => x.t === "tag" && x.v.toLowerCase() === t.toLowerCase())
+        const html = /<[a-zA-Z/][^>]*>/.test(line)
+        where = [`occ:${all.length}`, `prev:${prevChar}`, `fence:${fences % 2 === 1}`, `tokenizeBody:${tokHit}`, `tokenizeLine:${lineTokHit}`, `htmlOnLine:${html}`, `lineStartsHash:${line.startsWith("#")}`, `indented:${/^( {4}|\t)/.test(line)}`, `list:${/^\s*([-*+]|\d+\.)\s/.test(line)}`].join(" ")
       }
-      } catch { where = "error" }
+      } catch {
+        where = "error"
+      }
       inc(tagDiff, `${t.includes("/") ? "nested" : "plain"} caseOnly:${inline} ${where}`)
     }
     if (sub) tagEq++; else tagMismatch++
