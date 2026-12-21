@@ -58,6 +58,9 @@ export interface Resolved {
 }
 
 const HIDDEN_TOP = new Set(["About Me", "Scratch"]);
+// Private memory folder (server MEMORY_DIR): never published.
+const HIDDEN_PATHS = ["Me/Memory"];
+const isHiddenPath = (p: string): boolean => HIDDEN_TOP.has(p.split("/")[0]!) || HIDDEN_PATHS.some((h) => p === h || p.startsWith(`${h}/`));
 // The cached index is only valid for the code that wrote it: any change to the parser invalidates it.
 const PARSER_VERSION = createHash("sha1")
   .update(readFileSync(new URL(import.meta.url)))
@@ -289,7 +292,7 @@ export class Vault {
         if (e.name.startsWith(".")) continue;
         const p = rel ? `${rel}/${e.name}` : e.name;
         if (e.isDirectory()) {
-          if (!rel && HIDDEN_TOP.has(e.name)) continue;
+          if (isHiddenPath(p)) continue;
           walk(p);
         } else if (e.isFile() || e.isSymbolicLink()) {
           try {
@@ -361,7 +364,7 @@ export class Vault {
     let changed = 0;
     for (const path of paths) {
       if (path.split("/").some((seg) => seg.startsWith("."))) continue;
-      if (HIDDEN_TOP.has(path.split("/")[0]!)) continue;
+      if (isHiddenPath(path)) continue;
       let st: Stats | null = null;
       try {
         st = statSync(join(this.root, path));
