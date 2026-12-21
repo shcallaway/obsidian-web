@@ -156,6 +156,9 @@ export function parseNote(path: string, src: string, mtimeMs: number, size: numb
       if (url && !/^[a-z][a-z0-9+.-]*:/i.test(url) && !url.startsWith("//")) pushLink(safeDecode(url), "", true, true);
     }
   });
+  // Wikilinks in properties (`related: "[[Other]]"`) are links and backlinks in Obsidian too.
+  const fmRaw = /^---[ \t]*\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(src)?.[1];
+  if (fmRaw?.includes("[[")) for (const tok of tokenize(fmRaw)) if (tok.t === "link" && !tok.embed) pushLink(tok.target, tok.anchor, false);
   // Frontmatter tags: list or string.
   for (const t of toStringList(fm.tags ?? fm.tag)) if (normTag(t)) tags.add(normTag(t));
   const base = basename(path, ".md");
@@ -490,6 +493,9 @@ export class Vault {
       for (const alias of n.aliases) {
         const slug = fileSlug(posix.join(posix.dirname(n.path) === "." ? "" : posix.dirname(n.path), `${alias}.md`));
         if (!this.bySlug.has(slug) && !this.aliasToSlug.has(slug)) this.aliasToSlug.set(slug, n.slug);
+        // The Quartz site also redirected every alias at the site root; those URLs keep working.
+        const rootSlug = fileSlug(`${alias}.md`);
+        if (!this.bySlug.has(rootSlug) && !this.aliasToSlug.has(rootSlug)) this.aliasToSlug.set(rootSlug, n.slug);
       }
     }
     // Links, backlinks, unresolved.

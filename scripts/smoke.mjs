@@ -60,6 +60,7 @@ try {
   check("raw html sanitised", !net.includes("onclick") && !net.includes("alert(2)") && !net.includes("javascript:"))
   check("same-named notes do not collide", (await get("/projects/garden/network-map")).status === 200)
   check("alias redirects to the note", (await get("/areas/kyoto")).status === 302 && (await get("/areas/japan-trip")).status === 302)
+  check("alias redirects at the site root too (old Quartz URLs)", (await get("/japan-trip")).status === 302 && (await get("/Kyoto")).status === 302)
   check("folder note serves at folder url", (await text("/projects/garden/")).includes("A folder note"))
   check("folder listing", (await text("/projects/")).includes("Home lab"))
   check("tag page and nested tag", (await text("/tags/homelab")).includes("NAS setup") && (await get("/tags/homelab/retention")).status === 200)
@@ -72,7 +73,7 @@ try {
   check("titles index", (await (await get("/_/titles.json")).json()).items.length === 11)
   const sec = (await get(plan)).headers
   check("security headers", sec.get("x-robots-tag")?.includes("noindex") && sec.get("referrer-policy") === "no-referrer" && sec.get("content-security-policy")?.includes("script-src 'self'"))
-  check("broken links report", (await (await get("/broken-links.json")).json()).summary.broken === 2)
+  check("broken links report", (await (await get("/broken-links.json")).json()).summary.broken === 3)
 
   // Live: a new note appears, an edit shows, a delete goes, all within a couple of seconds.
   const sse = await get("/_/events")
