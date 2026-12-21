@@ -81,6 +81,7 @@ COPY --chown=node:node package.json /opt/obsidian-web/package.json
 COPY --chown=node:node scripts /opt/obsidian-web/scripts
 COPY --chown=node:node server /opt/obsidian-web/server
 COPY --chown=node:node app /opt/obsidian-web/app
+COPY --chown=node:node fixtures/demo-vault /opt/obsidian-web/fixtures/demo-vault
 COPY quartz.config.yaml custom.scss /opt/obsidian-web/
 COPY quartz-overrides /opt/obsidian-web/quartz-overrides
 COPY web /opt/obsidian-web/web
