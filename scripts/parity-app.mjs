@@ -165,7 +165,7 @@ if (q) {
         const tokHit = tokenize(body).some((x) => x.t === "tag" && x.v.toLowerCase() === t.toLowerCase())
         const lineTokHit = tokenize(line).some((x) => x.t === "tag" && x.v.toLowerCase() === t.toLowerCase())
         const html = /<[a-zA-Z/][^>]*>/.test(line)
-        where = [`occ:${all.length}`, `prev:${prevChar}`, `fence:${fences % 2 === 1}`, `tokenizeBody:${tokHit}`, `tokenizeLine:${lineTokHit}`, `htmlOnLine:${html}`, `lineStartsHash:${line.startsWith("#")}`, `indented:${/^( {4}|\t)/.test(line)}`, `list:${/^\s*([-*+]|\d+\.)\s/.test(line)}`].join(" ")
+        where = [`occ:${all.length}`, `prev:${prevChar}`, `fence:${fences % 2 === 1}`, `tokenizeBody:${tokHit}`, `tokenizeLine:${lineTokHit}`, `htmlOnLine:${html}`, `lineStartsHash:${line.startsWith("#")}`, `indented:${/^( {4}|\t)/.test(line)}`, `list:${/^\s*([-*+]|\d+\.)\s/.test(line)}`, `tf:${[/\d/.test(t) ? "digit" : "", t.includes("-") ? "dash" : "", t.includes("_") ? "us" : "", /[A-Z]/.test(t) ? "upper" : "", /[^\p{L}\p{N}_\-/]/u.test(t) ? "odd" : "", t.split("/").length > 2 ? "deep" : ""].join("")}`, `next:${/[\p{L}\p{N}\s]/u.test(body[m.index + 1 + t.length] ?? " ") ? "ws" : body[m.index + 1 + t.length]}`].join(" ")
       }
       } catch {
         where = "error"
