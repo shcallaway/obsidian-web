@@ -1,16 +1,7 @@
 #!/command/with-contenv bash
 # Volume `web-data` mounts at /data root-owned: hand it to the unprivileged service user.
 set -eu
-# /data/site, /data/work and /data/status held the retired Quartz build; they are derived data. Keep
-# only its content index, once, as the reference for the viewer's last parity run, then free the disk.
+# /data/site, /data/work, /data/status and the parity reference held the retired Quartz build; they are derived data.
+rm -rf /data/site /data/work /data/status /data/state/quartz-reference
 mkdir -p /data/vault /data/state /data/config
-# The disk may be full of half-written builds: drop everything but the served build first.
-rm -rf /data/work
-cur=$(readlink -f /data/site/current 2>/dev/null || true)
-for d in /data/site/*; do [ "$d" = "$cur" ] || [ "$d" = /data/site/current ] || rm -rf "$d"; done
-if [ ! -f /data/state/quartz-reference/contentIndex.json ] && [ -e /data/site/current/static/contentIndex.json ]; then
-  mkdir -p /data/state/quartz-reference
-  cp /data/site/current/static/contentIndex.json /data/state/quartz-reference/contentIndex.json || rm -f /data/state/quartz-reference/contentIndex.json
-fi
-rm -rf /data/site /data/work /data/status
 chown -R node:node /data

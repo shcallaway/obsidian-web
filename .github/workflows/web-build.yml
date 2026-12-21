@@ -32,7 +32,6 @@ jobs:
             for script in scripts/*.mjs; do node --check "$script"; done
             bash -n scripts/sync-run.sh
             bash -n /etc/services.d/vault-app/run
-            bash -n /etc/services.d/viewer-parity/run
             bash -n /etc/cont-init.d/10-data
             node scripts/check-build.mjs
           '
