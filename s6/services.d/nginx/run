@@ -1,2 +1,0 @@
-#!/command/with-contenv bash
-exec s6-setuidgid node nginx -c /etc/nginx/nginx.conf -e /dev/stderr -g 'daemon off;'
