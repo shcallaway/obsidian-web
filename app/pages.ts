@@ -4,6 +4,7 @@ import { join } from "node:path";
 // Page templates: server-rendered HTML strings (every dynamic value goes through esc()).
 import { slugTag } from "@quartz-community/utils";
 
+import { firstNonEmpty, lookupAll, orDefault } from "./guards.ts";
 import { esc, renderCached } from "./markdown.ts";
 import type { Rendered } from "./markdown.ts";
 import { tokenize } from "./obsidian.ts";
@@ -11,7 +12,7 @@ import { splitFrontmatter, urlOf } from "./vault-parse.ts";
 import type { Note } from "./vault-parse.ts";
 import type { FolderNode, Vault } from "./vault.ts";
 
-export const VAULT_NAME = () => process.env.VAULT_NAME || "Main";
+export const VAULT_NAME = () => orDefault(process.env.VAULT_NAME, "Main");
 const dateFmt = new Intl.DateTimeFormat("en-US", {
   timeZone: "America/Los_Angeles",
   month: "short",
@@ -28,7 +29,7 @@ const timeEl = (ms: number) =>
   `<time datetime="${new Date(ms).toISOString()}">${fmtDate(ms)}</time>`;
 
 export function assetVersion(): string {
-  return process.env.ASSET_VERSION || "dev";
+  return orDefault(process.env.ASSET_VERSION, "dev");
 }
 
 const ICON_SEARCH =
@@ -77,9 +78,9 @@ function railHtml(
   const walk = (path: string, depth: number) => {
     const f = v.folders.get(path);
     if (!f) return;
-    const subs = [...f.folders]
-      .map((p) => v.folders.get(p)!)
-      .sort((a, b) => a.name.localeCompare(b.name));
+    const subs = lookupAll(v.folders, f.folders).toSorted((a, b) =>
+      a.name.localeCompare(b.name),
+    );
     for (const s of subs) {
       const open = chain.includes(s.path);
       const isCurrent = s.path === folder && currentPath === undefined;
@@ -104,12 +105,10 @@ function railHtml(
     }
   };
   walk("", 0);
-  const root = v.folders.get("");
-  const rootNotes = root && folder === "" && currentPath ? "" : "";
   return `<aside class="rail" id="rail"><a class="vault" href="/"><span class="dot">${esc(VAULT_NAME().slice(0, 1).toUpperCase())}</span>${esc(VAULT_NAME())}</a>
 <button class="searchbtn" type="button" data-open-palette>${ICON_SEARCH}<span>Search</span><kbd>&#8984;K</kbd></button>
 <h6>Recent</h6><ul>${recentHtml}</ul>
-<h6>Folders</h6><ul class="tree">${lines.join("")}${rootNotes}</ul>
+<h6>Folders</h6><ul class="tree">${lines.join("")}</ul>
 <div class="rail-foot"><button type="button" data-theme-toggle>Light / dark</button></div></aside>`;
 }
 
@@ -147,7 +146,7 @@ export function layout(o: Layout): string {
 <link rel="stylesheet" href="/_/gui.css?v=${ver}"><link rel="stylesheet" href="/_/app.css?v=${ver}">
 <link rel="preload" href="/_/fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230f1011'/%3E%3Ctext x='16' y='22' font-family='Inter,sans-serif' font-size='18' font-weight='700' text-anchor='middle' fill='white'%3E${esc(VAULT_NAME().slice(0, 1).toUpperCase())}%3C/text%3E%3C/svg%3E">
-</head><body${o.mermaid ? ' data-mermaid="1"' : ""} data-gen="${v.generation}"${o.slug !== undefined ? ` data-slug="${esc(o.slug)}"` : ""}>
+</head><body${o.mermaid === true ? ' data-mermaid="1"' : ""} data-gen="${v.generation}"${o.slug !== undefined ? ` data-slug="${esc(o.slug)}"` : ""}>
 <div class="app" id="shell">
 <div class="topbar"><button class="ib" type="button" data-nav aria-label="Folders">${ICON_MENU}</button><a class="nm" href="/">${esc(VAULT_NAME())}</a>${showToc ? `<button class="ib" type="button" data-toc aria-label="On this page">${ICON_TOC}</button>` : ""}<button class="ib" type="button" data-open-palette aria-label="Search">${ICON_SEARCH}</button></div>
 ${railHtml(v, o.currentPath, o.currentFolder)}
@@ -162,20 +161,20 @@ ${railHtml(v, o.currentPath, o.currentFolder)}
 
 function crumbs(parts: Array<{ name: string; href?: string }>): string {
   if (parts.length === 0) return "";
-  return `<nav class="crumbs" aria-label="Breadcrumb">${parts.map((p) => (p.href ? `<a href="${esc(p.href)}">${esc(p.name)}</a>` : `<span style="margin:0">${esc(p.name)}</span>`)).join("<span>/</span>")}</nav>`;
+  return `<nav class="crumbs" aria-label="Breadcrumb">${parts.map((p) => (p.href !== undefined ? `<a href="${esc(p.href)}">${esc(p.name)}</a>` : `<span style="margin:0">${esc(p.name)}</span>`)).join("<span>/</span>")}</nav>`;
 }
 
 function folderCrumbs(folderPath: string, last?: string): string {
   const parts: Array<{ name: string; href?: string }> = [];
-  if (folderPath) {
+  if (folderPath !== "") {
     const segs = folderPath.split("/");
-    for (let i = 0; i < segs.length; i++)
+    for (const [i, name] of segs.entries())
       parts.push({
-        name: segs[i]!,
+        name,
         href: folderUrl(segs.slice(0, i + 1).join("/")),
       });
   }
-  if (last) parts.push({ name: last });
+  if (last !== undefined && last !== "") parts.push({ name: last });
   return crumbs(parts);
 }
 
@@ -204,7 +203,7 @@ function propValue(v: unknown, vault: Vault, from: Note): string {
   if (Array.isArray(v))
     return v.map((x) => propValue(x, vault, from)).join(", ");
   if (v instanceof Date) return esc(fmtDate(v.getTime()));
-  if (v && typeof v === "object") return esc(JSON.stringify(v));
+  if (typeof v === "object" && v !== null) return esc(JSON.stringify(v));
   const s = String(v ?? "");
   return tokenize(s)
     .map((t) => {
@@ -221,9 +220,7 @@ function propValue(v: unknown, vault: Vault, from: Note): string {
 }
 
 export function backlinksHtml(v: Vault, note: Note): string {
-  const srcs = [...(v.backlinks.get(note.path) ?? [])]
-    .map((p) => v.notes.get(p)!)
-    .filter(Boolean);
+  const srcs = lookupAll(v.notes, v.backlinks.get(note.path) ?? []);
   if (srcs.length === 0) return "";
   srcs.sort((a, b) => b.mtimeMs - a.mtimeMs);
   const shown = srcs.slice(0, 30);
@@ -243,6 +240,14 @@ export function backlinksHtml(v: Vault, note: Note): string {
   return `<section class="linked" aria-label="Linked from"><h2>Linked from</h2>${rows}${more}</section>`;
 }
 
+type Tok = ReturnType<typeof tokenize>[number];
+function plainToken(x: Tok): string {
+  if (x.t === "link")
+    return `\uE000${firstNonEmpty(x.label, x.target, x.anchor)}\uE001`;
+  if (x.t === "tag") return `#${x.v}`;
+  return x.v;
+}
+
 /** The sentence in `from` that mentions `target`, with the link text in bold. */
 function snippetFor(v: Vault, from: Note, target: Note): string {
   let src: string;
@@ -259,15 +264,7 @@ function snippetFor(v: Vault, from: Note, target: Note): string {
       const r = v.resolve(t.target, from.path);
       if (r.kind === "note" && r.note?.path === target.path) {
         const plain = toks
-          .map((x) =>
-            x.t === "link"
-              ? `\uE000${x.label || x.target || x.anchor}\uE001`
-              : x.t === "text"
-                ? x.v
-                : x.t === "tag"
-                  ? `#${x.v}`
-                  : x.v,
-          )
+          .map(plainToken)
           .join("")
           .replace(/^[\s>*+\-\d.]+\[?[ xX]?\]?\s*/, "")
           .replace(/[*_`]/g, "");
@@ -343,36 +340,40 @@ function listRows(notes: Note[], showFolder = true): string {
 
 export function homePage(v: Vault): string {
   const recent = v.recent(12);
-  const top = [...(v.folders.get("")?.folders ?? [])]
-    .map((p) => v.folders.get(p)!)
-    .sort((a, b) => a.name.localeCompare(b.name));
+  const top = lookupAll(v.folders, v.folders.get("")?.folders ?? []).toSorted(
+    (a, b) => a.name.localeCompare(b.name),
+  );
   const cards = top
     .map(
       (f) =>
         `<a href="${esc(folderUrl(f.path))}"><span>${esc(f.name)}</span><span class="n">${f.total}</span></a>`,
     )
     .join("");
-  const body = `<h1 class="page-title">${esc(VAULT_NAME())}</h1><p class="meta">${v.notes.size.toLocaleString("en-US")} notes</p><h2 class="section-title">Recently edited</h2>${listRows(recent)}${cards ? `<h2 class="section-title">Folders</h2><div class="cards">${cards}</div>` : ""}`;
+  const body = `<h1 class="page-title">${esc(VAULT_NAME())}</h1><p class="meta">${v.notes.size.toLocaleString("en-US")} notes</p><h2 class="section-title">Recently edited</h2>${listRows(recent)}${cards !== "" ? `<h2 class="section-title">Folders</h2><div class="cards">${cards}</div>` : ""}`;
   return layout({ title: VAULT_NAME(), vault: v, body, currentFolder: "" });
 }
 
 export function folderPage(v: Vault, f: FolderNode): string {
-  const subs = [...f.folders]
-    .map((p) => v.folders.get(p)!)
-    .sort((a, b) => a.name.localeCompare(b.name));
+  const subs = lookupAll(v.folders, f.folders).toSorted((a, b) =>
+    a.name.localeCompare(b.name),
+  );
   const cards = subs
     .map(
       (s) =>
         `<a href="${esc(folderUrl(s.path))}"><span>${esc(s.name)}</span><span class="n">${s.total}</span></a>`,
     )
     .join("");
-  const notes = [...f.notes].sort(
+  const notes = [...f.notes].toSorted(
     (a, b) => (b.modified ?? b.mtimeMs) - (a.modified ?? a.mtimeMs),
   );
   const parent = f.path.includes("/")
     ? f.path.slice(0, f.path.lastIndexOf("/"))
     : "";
-  const body = `<h1 class="page-title">${esc(f.name)}</h1><p class="meta">${f.total} ${f.total === 1 ? "note" : "notes"}</p>${cards ? `<div class="cards">${cards}</div>` : ""}${notes.length ? listRows(notes, false) : subs.length ? "" : '<p class="state">This folder is empty.</p>'}`;
+  let folderBody = "";
+  if (notes.length > 0) folderBody = listRows(notes, false);
+  else if (subs.length === 0)
+    folderBody = '<p class="state">This folder is empty.</p>';
+  const body = `<h1 class="page-title">${esc(f.name)}</h1><p class="meta">${f.total} ${f.total === 1 ? "note" : "notes"}</p>${cards !== "" ? `<div class="cards">${cards}</div>` : ""}${folderBody}`;
   return layout({
     title: `${f.name} · ${VAULT_NAME()}`,
     vault: v,
@@ -383,24 +384,24 @@ export function folderPage(v: Vault, f: FolderNode): string {
 }
 
 export function tagPage(v: Vault, tag: string, paths: Set<string>): string {
-  const notes = [...paths]
-    .map((p) => v.notes.get(p)!)
-    .filter(Boolean)
-    .sort((a, b) => (b.modified ?? b.mtimeMs) - (a.modified ?? a.mtimeMs));
+  const notes = lookupAll(v.notes, paths).toSorted(
+    (a, b) => (b.modified ?? b.mtimeMs) - (a.modified ?? a.mtimeMs),
+  );
   const children = [...v.tags.keys()]
     .filter(
       (t) =>
         t.startsWith(`${tag}/`) &&
         t.split("/").length === tag.split("/").length + 1,
     )
-    .sort();
+    .toSorted();
+  const tagSize = (t: string) => v.tags.get(t)?.size ?? 0;
   const sub = children
     .map(
       (t) =>
-        `<a href="/tags/${esc(slugTag(t))}"><span>#${esc(t.split("/").pop()!)}</span><span class="n">${v.tags.get(t)!.size}</span></a>`,
+        `<a href="/tags/${esc(slugTag(t))}"><span>#${esc(t.split("/").pop() ?? t)}</span><span class="n">${tagSize(t)}</span></a>`,
     )
     .join("");
-  const body = `<h1 class="page-title">#${esc(tag)}</h1><p class="meta">${notes.length} ${notes.length === 1 ? "note" : "notes"}</p>${sub ? `<div class="cards">${sub}</div>` : ""}${listRows(notes)}`;
+  const body = `<h1 class="page-title">#${esc(tag)}</h1><p class="meta">${notes.length} ${notes.length === 1 ? "note" : "notes"}</p>${sub !== "" ? `<div class="cards">${sub}</div>` : ""}${listRows(notes)}`;
   return layout({
     title: `#${tag} · ${VAULT_NAME()}`,
     vault: v,
@@ -410,15 +411,14 @@ export function tagPage(v: Vault, tag: string, paths: Set<string>): string {
 }
 
 export function tagsIndexPage(v: Vault): string {
+  const tagSize = (t: string) => v.tags.get(t)?.size ?? 0;
   const top = [...v.tags.keys()]
     .filter((t) => !t.includes("/"))
-    .sort(
-      (a, b) => v.tags.get(b)!.size - v.tags.get(a)!.size || a.localeCompare(b),
-    );
+    .toSorted((a, b) => tagSize(b) - tagSize(a) || a.localeCompare(b));
   const cards = top
     .map(
       (t) =>
-        `<a href="/tags/${esc(slugTag(t))}"><span>#${esc(t)}</span><span class="n">${v.tags.get(t)!.size}</span></a>`,
+        `<a href="/tags/${esc(slugTag(t))}"><span>#${esc(t)}</span><span class="n">${tagSize(t)}</span></a>`,
     )
     .join("");
   return layout({
@@ -442,10 +442,16 @@ export function searchPage(
   error?: string,
 ): string {
   const row = (r: SearchRow) =>
-    `<a class="bl" href="${esc(r.url)}"><div class="t">${esc(r.title)}<span class="f">${esc(r.path)}</span></div>${r.snippet ? `<div class="s">${esc(r.snippet)}</div>` : ""}</a>`;
+    `<a class="bl" href="${esc(r.url)}"><div class="t">${esc(r.title)}<span class="f">${esc(r.path)}</span></div>${r.snippet !== undefined && r.snippet !== "" ? `<div class="s">${esc(r.snippet)}</div>` : ""}</a>`;
+  let inNotes = "";
+  if (error !== undefined && error !== "")
+    inNotes = `<p class="state">${esc(error)}</p>`;
+  else if (passages.length > 0) inNotes = passages.map(row).join("");
+  else if (q !== "")
+    inNotes = '<p class="state">Nothing found inside notes.</p>';
   const body = `<h1 class="page-title">Search</h1><form class="meta" action="/search" method="get" role="search"><input name="q" value="${esc(q)}" aria-label="Search notes" style="width:min(28rem,100%);height:2.5rem;padding:0 .75rem;border:0;border-radius:8px;background:var(--muted);color:var(--foreground);font:inherit"></form>
-${titleRows.length ? `<section class="linked"><h2>Titles</h2>${titleRows.map(row).join("")}</section>` : ""}
-<section class="linked"><h2>In notes</h2>${error ? `<p class="state">${esc(error)}</p>` : passages.length ? passages.map(row).join("") : q ? '<p class="state">Nothing found inside notes.</p>' : ""}</section>`;
+${titleRows.length > 0 ? `<section class="linked"><h2>Titles</h2>${titleRows.map(row).join("")}</section>` : ""}
+<section class="linked"><h2>In notes</h2>${inNotes}</section>`;
   return layout({ title: `Search · ${VAULT_NAME()}`, vault: v, body });
 }
 
@@ -455,15 +461,17 @@ export function notFoundPage(
   lastSyncAt: number | null,
 ): string {
   const name = decodeURIComponent(
-    urlPath.split("/").filter(Boolean).pop() ?? "",
+    urlPath.split("/").findLast((seg) => seg !== "") ?? "",
   ).replace(/-/g, " ");
   const similar = v.similar(name);
-  const synced = lastSyncAt
-    ? `Last synced ${timeFmt.format(lastSyncAt * 1000)} PT.`
-    : "The vault has not synced yet.";
-  const list = similar.length
-    ? `<p class="lede" style="margin-top:1.5rem">Did you mean</p><ul class="suggest">${similar.map((n) => `<li><a href="${esc(urlOf(n.slug))}">${esc(n.title)}</a></li>`).join("")}</ul>`
-    : "";
+  const synced =
+    lastSyncAt !== null && lastSyncAt !== 0
+      ? `Last synced ${timeFmt.format(lastSyncAt * 1000)} PT.`
+      : "The vault has not synced yet.";
+  const list =
+    similar.length > 0
+      ? `<p class="lede" style="margin-top:1.5rem">Did you mean</p><ul class="suggest">${similar.map((n) => `<li><a href="${esc(urlOf(n.slug))}">${esc(n.title)}</a></li>`).join("")}</ul>`
+      : "";
   const body = `<h1 class="page-title">Not here yet</h1><div class="state"><strong>There is no note at this address.</strong> ${esc(synced)} If it was just written, this page opens by itself the moment the note arrives.</div>${list}`;
   return layout({
     title: `Not found · ${VAULT_NAME()}`,
