@@ -29,9 +29,9 @@ import {
   layout,
 } from "./pages.ts";
 import type { SearchRow } from "./pages.ts";
+import { hashPath, urlOf } from "./vault-parse.ts";
 import { Vault } from "./vault.ts";
 import type { FolderNode } from "./vault.ts";
-import { hashPath, urlOf } from "./vault-parse.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, "..");

@@ -7,9 +7,9 @@ import { slugTag } from "@quartz-community/utils";
 import { esc, renderCached } from "./markdown.ts";
 import type { Rendered } from "./markdown.ts";
 import { tokenize } from "./obsidian.ts";
-import type { FolderNode, Vault } from "./vault.ts";
 import { splitFrontmatter, urlOf } from "./vault-parse.ts";
 import type { Note } from "./vault-parse.ts";
+import type { FolderNode, Vault } from "./vault.ts";
 
 export const VAULT_NAME = () => process.env.VAULT_NAME || "Main";
 const dateFmt = new Intl.DateTimeFormat("en-US", {

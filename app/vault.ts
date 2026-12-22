@@ -1,6 +1,5 @@
 // Reads the synced vault into an in-memory index: notes (title, aliases, tags, headings, links),
 // assets, the link resolver, backlinks, folders and tags. One note is re-read when it changes.
-import type { Stats, FSWatcher } from "node:fs";
 import {
   existsSync,
   mkdirSync,
@@ -11,12 +10,17 @@ import {
   writeFileSync,
   watch,
 } from "node:fs";
-import type { Dirent } from "node:fs";
+import type { Dirent, FSWatcher, Stats } from "node:fs";
 import { dirname, join, posix } from "node:path";
 
 import { isRecord } from "./guards.ts";
 import { extOf } from "./obsidian.ts";
-import { PARSER_VERSION, Snapshot, fileSlug, parseNote } from "./vault-parse.ts";
+import {
+  PARSER_VERSION,
+  Snapshot,
+  fileSlug,
+  parseNote,
+} from "./vault-parse.ts";
 import type { Asset, LinkRef, Note } from "./vault-parse.ts";
 
 export interface Resolved {
@@ -70,7 +74,10 @@ export class Vault {
   private dirtyTimer: NodeJS.Timeout | null = null;
   private fullDirty = false;
   private readonly snapshotFile: string | null;
-  private readonly cache = new Map<string, { m: number; s: number; note: Note }>();
+  private readonly cache = new Map<
+    string,
+    { m: number; s: number; note: Note }
+  >();
 
   constructor(root: string, stateDir: string | null) {
     this.root = root;
@@ -324,9 +331,19 @@ export class Vault {
     this.unresolved = [];
     this.folders.clear();
     this.tags.clear();
-    const sorted = [...this.notes.values()].sort((a, b) =>
+    const sorted = [...this.notes.values()].toSorted((a, b) =>
       a.path < b.path ? -1 : 1,
     );
+    this.indexNotes(sorted);
+    this.indexAssets();
+    this.indexAliases(sorted);
+    this.indexLinks(sorted);
+    this.indexFolders(sorted);
+    this.indexTags(sorted);
+    this.structureVersion++;
+  }
+
+  private indexNotes(sorted: Note[]) {
     for (const n of sorted) {
       if (!this.bySlug.has(n.slug)) this.bySlug.set(n.slug, n);
       const noExt = n.path.slice(0, -3).toLowerCase();
@@ -338,12 +355,15 @@ export class Vault {
         if (list) list.push(n);
         else this.bySuffix.set(suffix, [n]);
       }
-      const b = segs[segs.length - 1]!;
+      const b = segs[segs.length - 1] ?? "";
       const bl = this.byBase.get(b);
       if (bl) bl.push(n);
       else this.byBase.set(b, [n]);
     }
-    for (const a of [...this.assets.values()].sort((x, y) =>
+  }
+
+  private indexAssets() {
+    for (const a of [...this.assets.values()].toSorted((x, y) =>
       x.path < y.path ? -1 : 1,
     )) {
       if (!this.assetBySlug.has(a.slug)) this.assetBySlug.set(a.slug, a);
@@ -354,6 +374,9 @@ export class Vault {
       if (l) l.push(a);
       else this.assetByBase.set(base, [a]);
     }
+  }
+
+  private indexAliases(sorted: Note[]) {
     // Alias redirect URLs: <note folder>/<alias slug>, unless a real page owns that slug.
     for (const n of sorted) {
       for (const alias of n.aliases) {
@@ -371,13 +394,20 @@ export class Vault {
           this.aliasToSlug.set(rootSlug, n.slug);
       }
     }
+  }
+
+  private indexLinks(sorted: Note[]) {
     // Links, backlinks, unresolved.
     for (const n of sorted) {
       const list: Array<{ ref: LinkRef; to: Resolved }> = [];
       for (const ref of n.links) {
         const to = this.resolve(ref.target, n.path, ref.md ?? false);
         list.push({ ref, to });
-        if (to.kind === "note" && to.note && to.note.path !== n.path) {
+        if (
+          to.kind === "note" &&
+          to.note !== undefined &&
+          to.note.path !== n.path
+        ) {
           const s = this.backlinks.get(to.note.path);
           if (s) s.add(n.path);
           else this.backlinks.set(to.note.path, new Set([n.path]));
@@ -387,10 +417,12 @@ export class Vault {
       }
       this.resolvedLinks.set(n.path, list);
     }
-    // Folders and tags.
+  }
+
+  private indexFolders(sorted: Note[]) {
     const folder = (p: string): FolderNode => {
       let f = this.folders.get(p);
-      if (!f) {
+      if (f === undefined) {
         f = {
           path: p,
           name: p.slice(p.lastIndexOf("/") + 1),
@@ -412,17 +444,15 @@ export class Vault {
         ? n.path.slice(0, n.path.lastIndexOf("/"))
         : "";
       folder(dir).notes.push(n);
-      for (
-        let d: string | null = dir;
-        d !== null;
-        d =
-          d === ""
-            ? null
-            : d.includes("/")
-              ? d.slice(0, d.lastIndexOf("/"))
-              : ""
-      )
+      for (let d: string | null = dir; d !== null; d = parentFolder(d))
         folder(d).total++;
+    }
+    for (const f of this.folders.values())
+      f.notes.sort((a, b) => a.title.localeCompare(b.title));
+  }
+
+  private indexTags(sorted: Note[]) {
+    for (const n of sorted) {
       for (const t of n.tags) {
         const parts = t.split("/");
         for (let i = 1; i <= parts.length; i++) {
@@ -433,9 +463,6 @@ export class Vault {
         }
       }
     }
-    for (const f of this.folders.values())
-      f.notes.sort((a, b) => a.title.localeCompare(b.title));
-    this.structureVersion++;
   }
 
   // ---- resolver ----
@@ -481,7 +508,10 @@ export class Vault {
     const cands = lower.includes("/")
       ? this.bySuffix.get(lower)
       : this.byBase.get(lower);
-    const pick = cands?.length ? pickNearest(cands, fromDir) : undefined;
+    const pick =
+      cands !== undefined && cands.length > 0
+        ? pickNearest(cands, fromDir)
+        : undefined;
     if (pick) return { kind: "note", note: pick };
     return { kind: "none" };
   }
@@ -489,7 +519,7 @@ export class Vault {
   /** Notes whose title or alias differs by case/punctuation: "did you mean" for the 404 page. */
   similar(name: string, limit = 5): Note[] {
     const q = norm(name);
-    if (!q) return [];
+    if (q === "") return [];
     const scored: Array<{ n: Note; s: number }> = [];
     for (const n of this.notes.values()) {
       const cands = [n.title, ...n.aliases];
@@ -507,7 +537,7 @@ export class Vault {
       if (best > 30) scored.push({ n, s: best });
     }
     return scored
-      .sort((a, b) => b.s - a.s)
+      .toSorted((a, b) => b.s - a.s)
       .slice(0, limit)
       .map((x) => x.n);
   }
@@ -521,6 +551,11 @@ export class Vault {
   noteByUrlSlug(slug: string): Note | undefined {
     return this.bySlug.get(slug);
   }
+}
+
+function parentFolder(d: string): string | null {
+  if (d === "") return null;
+  return d.includes("/") ? d.slice(0, d.lastIndexOf("/")) : "";
 }
 
 const KNOWN_FILE_EXT: Record<string, true> = Object.fromEntries(
@@ -576,7 +611,7 @@ function pickNearest<T extends { path: string }>(
     while (i < a.length && i < b.length && a[i] === b[i]) i++;
     return -i * 10 + c.path.split("/").length;
   };
-  return [...cands].sort(
+  return cands.toSorted(
     (x, y) => score(x) - score(y) || (x.path < y.path ? -1 : 1),
   )[0];
 }
@@ -590,6 +625,5 @@ function overlap(a: string, b: string): number {
   const A = new Set(a.split(" "));
   const B = b.split(" ");
   const hit = B.filter((w) => A.has(w)).length;
-  return B.length ? hit / Math.max(A.size, B.length) : 0;
+  return B.length > 0 ? hit / Math.max(A.size, B.length) : 0;
 }
-

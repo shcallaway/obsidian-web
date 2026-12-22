@@ -211,7 +211,11 @@ export function parseNote(
       }
     } else if (node.type === "image") {
       const url = node.url;
-      if (url !== "" && !/^[a-z][a-z0-9+.-]*:/i.test(url) && !url.startsWith("//"))
+      if (
+        url !== "" &&
+        !/^[a-z][a-z0-9+.-]*:/i.test(url) &&
+        !url.startsWith("//")
+      )
         pushLink(safeDecode(url), "", true, true);
     }
   });
@@ -300,7 +304,5 @@ const NoteSchema = z.object({
 // The on-disk index snapshot; a file that does not match is dropped and costs a full read.
 export const Snapshot = z.object({
   v: z.string(),
-  notes: z.array(
-    z.object({ m: z.number(), s: z.number(), note: NoteSchema }),
-  ),
+  notes: z.array(z.object({ m: z.number(), s: z.number(), note: NoteSchema })),
 });
