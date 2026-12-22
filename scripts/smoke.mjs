@@ -6,6 +6,8 @@ import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { z } from "zod";
+
 const tmp = mkdtempSync(join(tmpdir(), "ow-smoke-"));
 const vault = join(tmp, "vault");
 cpSync(new URL("../fixtures/demo-vault", import.meta.url), vault, {
@@ -33,25 +35,56 @@ const child = spawn(
   },
 );
 let log = "";
-child.stdout.on("data", (d) => (log += d));
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+child.stdout.on("data", (d) => {
+  log += String(d);
+});
+/** @param {number} ms */
+const sleep = (ms) =>
+  new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
 let failed = 0;
+/**
+ * @param {string} name
+ * @param {boolean | undefined} ok
+ * @param {string} [extra]
+ */
 const check = (name, ok, extra = "") => {
-  console.log(`${ok ? "ok  " : "FAIL"} ${name}${extra ? ` (${extra})` : ""}`);
-  if (!ok) failed++;
+  console.log(
+    `${ok === true ? "ok  " : "FAIL"} ${name}${extra !== "" ? ` (${extra})` : ""}`,
+  );
+  if (ok !== true) failed++;
 };
+/**
+ * @param {string} path
+ * @param {RequestInit} [init]
+ */
 const get = (path, init) => fetch(base + path, { redirect: "manual", ...init });
+/** @param {string} path */
 const text = async (path) => (await get(path)).text();
+/**
+ * @template T
+ * @param {string} path
+ * @param {z.ZodType<T>} schema
+ * @returns {Promise<T>}
+ */
+const getJson = async (path, schema) =>
+  schema.parse(await (await get(path)).json());
 
 try {
   for (let i = 0; i < 60; i++) {
     try {
       if ((await get("/health")).status === 200) break;
-    } catch {}
+    } catch {
+      // not up yet
+    }
     await sleep(250);
   }
   check("health is up", (await get("/health")).status === 200);
-  const st = await (await get("/status.json")).json();
+  const st = await getJson(
+    "/status.json",
+    z.object({ state: z.string(), build: z.object({ notes: z.number() }) }),
+  );
   check(
     "status reports serving or setup state",
     typeof st.state === "string" && st.build.notes === 13,
@@ -157,37 +190,47 @@ try {
   );
   check(
     "titles index",
-    (await (await get("/_/titles.json")).json()).items.length === 13,
+    (await getJson("/_/titles.json", z.object({ items: z.array(z.unknown()) })))
+      .items.length === 13,
   );
   const sec = (await get(plan)).headers;
   check(
     "security headers",
-    sec.get("x-robots-tag")?.includes("noindex") &&
+    sec.get("x-robots-tag")?.includes("noindex") === true &&
       sec.get("referrer-policy") === "no-referrer" &&
-      sec.get("content-security-policy")?.includes("script-src 'self'"),
+      sec.get("content-security-policy")?.includes("script-src 'self'") ===
+        true,
   );
   check(
     "broken links report",
-    (await (await get("/broken-links.json")).json()).summary.broken === 3,
+    (
+      await getJson(
+        "/broken-links.json",
+        z.object({ summary: z.object({ broken: z.number() }) }),
+      )
+    ).summary.broken === 3,
   );
 
   // Live: a new note appears, an edit shows, a delete goes, all within a couple of seconds.
   const sse = await get("/_/events");
-  const reader = sse.body.getReader();
+  if (sse.body === null) throw new Error("no event stream body");
+  const reader = sse.body.pipeThrough(new TextDecoderStream()).getReader();
   let events = "";
-  (async () => {
+  const pump = async () => {
     for (;;) {
       const { value, done } = await reader.read();
       if (done) return;
-      events += new TextDecoder().decode(value);
+      events += value;
     }
-  })();
+  };
+  pump().catch(() => undefined);
   mkdirSync(join(vault, "Hermes"), { recursive: true });
   const t0 = Date.now();
   writeFileSync(
     join(vault, "Hermes", "Smoke note.md"),
     "# Smoke note\n\nlinks to [[NAS setup]] first version\n",
   );
+  /** @type {number | null} */
   let seen = null;
   while (Date.now() - t0 < 5000) {
     if ((await get("/hermes/smoke-note")).status === 200) {
@@ -226,6 +269,7 @@ try {
   );
   rmSync(join(vault, "Hermes", "Smoke note.md"));
   const t2 = Date.now();
+  /** @type {number | null} */
   let gone = null;
   while (Date.now() - t2 < 5000) {
     if ((await get("/hermes/smoke-note")).status === 404) {
@@ -235,7 +279,7 @@ try {
     await sleep(100);
   }
   check("delete visible within 3s", gone !== null && gone < 3000, `${gone} ms`);
-  reader.cancel().catch(() => {});
+  reader.cancel().catch(() => undefined);
   check(
     "logs hold no note titles",
     !log.includes("Smoke note") && !log.includes("Home lab"),
@@ -244,7 +288,7 @@ try {
   child.kill();
   rmSync(tmp, { recursive: true, force: true });
 }
-if (failed) {
+if (failed > 0) {
   console.error(`${failed} check(s) failed`);
   process.exit(1);
 }
