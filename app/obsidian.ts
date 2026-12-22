@@ -73,10 +73,10 @@ export function stripComments(src: string): string {
   let fence: string | null = null;
   let inComment = false;
   for (const line of lines) {
-    const f = /^\s{0,3}(`{3,}|~{3,})/.exec(line);
-    if (!inComment && f) {
-      if (fence === null) fence = f[1]![0]!;
-      else if (f[1]![0] === fence) fence = null;
+    const fenceChar = /^\s{0,3}(`{3,}|~{3,})/.exec(line)?.[1]?.[0];
+    if (!inComment && fenceChar !== undefined) {
+      if (fence === null) fence = fenceChar;
+      else if (fenceChar === fence) fence = null;
       out.push(line);
       continue;
     }
@@ -119,7 +119,11 @@ export function parseCalloutHead(
 ): { type: string; fold: string; title: string } | null {
   const m = CALLOUT_RE.exec(firstLine);
   if (!m) return null;
-  return { type: m[1]!.toLowerCase(), fold: m[2]!, title: m[3]!.trim() };
+  return {
+    type: (m[1] ?? "").toLowerCase(),
+    fold: m[2] ?? "",
+    title: (m[3] ?? "").trim(),
+  };
 }
 
 export type Tone = "info" | "success" | "warning" | "danger" | "neutral";
@@ -128,7 +132,7 @@ const CALLOUTS: Record<
   { tone: Tone; icon: string; canonical: string }
 > = {};
 function reg(names: string[], tone: Tone, icon: string) {
-  for (const n of names) CALLOUTS[n] = { tone, icon, canonical: names[0]! };
+  for (const n of names) CALLOUTS[n] = { tone, icon, canonical: names[0] ?? n };
 }
 reg(["note"], "info", "pencil");
 reg(["abstract", "summary", "tldr"], "info", "list");
@@ -178,7 +182,7 @@ export const VIDEO_EXT = new Set(["mp4", "webm", "ogv", "mov", "mkv"]);
 
 export function extOf(name: string): string {
   const m = /\.([A-Za-z0-9]{1,6})$/.exec(name);
-  return m ? m[1]!.toLowerCase() : "";
+  return (m?.[1] ?? "").toLowerCase();
 }
 
 /** `^block-id` at the end of a line of text. */
@@ -186,9 +190,12 @@ export const BLOCK_ID_RE = /(?:^|\s)\^([A-Za-z0-9-]+)\s*$/;
 
 export function sizeFromLabel(label: string): {
   width?: number;
-  height?: number;
+  height?: number | undefined;
 } {
   const m = /^(\d+)(?:x(\d+))?$/.exec(label.trim());
   if (!m) return {};
-  return { width: Number(m[1]), height: m[2] ? Number(m[2]) : undefined };
+  return {
+    width: Number(m[1]),
+    height: m[2] !== undefined && m[2] !== "" ? Number(m[2]) : undefined,
+  };
 }
