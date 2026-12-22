@@ -1,7 +1,14 @@
 import { highlight, matchTitles, parseQuery } from "/_/match.js";
 
 const $ = (s, r = document) => r.querySelector(s);
-const esc = (s) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const esc = (s) =>
+  s.replace(
+    /[&<>"']/g,
+    (c) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
+        c
+      ],
+  );
 const mark = (text, words) => {
   const ranges = highlight(text, words);
   let out = "";
@@ -20,7 +27,10 @@ document.addEventListener("click", (e) => {
   const tt = e.target.closest("[data-theme-toggle]");
   if (tt) {
     const root = document.documentElement;
-    const dark = root.classList.contains("dark") || (!root.classList.contains("light") && matchMedia("(prefers-color-scheme: dark)").matches);
+    const dark =
+      root.classList.contains("dark") ||
+      (!root.classList.contains("light") &&
+        matchMedia("(prefers-color-scheme: dark)").matches);
     root.classList.remove("dark", "light");
     root.classList.add(dark ? "light" : "dark");
     try {
@@ -32,7 +42,8 @@ document.addEventListener("click", (e) => {
   if (tc) {
     const toc = $(".toc");
     if (toc) {
-      toc.style.cssText = "display:block;position:fixed;inset:3.25rem 0 0 0;z-index:25;background:var(--background);padding:1rem 1.25rem;overflow:auto";
+      toc.style.cssText =
+        "display:block;position:fixed;inset:3.25rem 0 0 0;z-index:25;background:var(--background);padding:1rem 1.25rem;overflow:auto";
       toc.onclick = () => (toc.style.cssText = "");
     }
   }
@@ -44,7 +55,11 @@ addEventListener("keydown", (e) => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
     e.preventDefault();
     openPalette();
-  } else if (e.key === "/" && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName) && !document.activeElement.isContentEditable) {
+  } else if (
+    e.key === "/" &&
+    !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName) &&
+    !document.activeElement.isContentEditable
+  ) {
     e.preventDefault();
     openPalette();
   }
@@ -98,12 +113,20 @@ $("#pal-close").addEventListener("click", closePalette);
 function update() {
   const raw = input.value;
   const f = parseQuery(raw);
-  chipBox.innerHTML = f.chips.map((c, i) => `<button type="button" class="chip" data-chip="${i}">${esc(c.label)} <span aria-hidden="true">×</span></button>`).join("");
+  chipBox.innerHTML = f.chips
+    .map(
+      (c, i) =>
+        `<button type="button" class="chip" data-chip="${i}">${esc(c.label)} <span aria-hidden="true">×</span></button>`,
+    )
+    .join("");
   chipBox.onclick = (e) => {
     const b = e.target.closest("[data-chip]");
     if (!b) return;
     const tok = f.chips[Number(b.dataset.chip)].tok;
-    input.value = raw.split(/\s+/).filter((x) => x !== tok).join(" ");
+    input.value = raw
+      .split(/\s+/)
+      .filter((x) => x !== tok)
+      .join(" ");
     update();
     input.focus();
   };
@@ -115,7 +138,8 @@ function update() {
   const hasQuery = f.words.length > 0 || f.chips.length > 0;
   html.push(`<div class="pal-grp">${hasQuery ? "Notes" : "Recent"}</div>`);
   if (!titles) html.push('<div class="pal-note">Loading notes…</div>');
-  else if (matches.length === 0) html.push('<div class="pal-note">No note titles match.</div>');
+  else if (matches.length === 0)
+    html.push('<div class="pal-note">No note titles match.</div>');
   rows = [];
   for (const m of matches) {
     const [title, url, folder] = m.item;
@@ -135,7 +159,8 @@ function update() {
   sel = Math.min(sel, Math.max(0, rows.length - 1));
   paintSel();
   clearTimeout(passageTimer);
-  if (hasQuery && f.text.length >= 2 && passageState.q !== raw) passageTimer = setTimeout(() => passages(raw, f), 150);
+  if (hasQuery && f.text.length >= 2 && passageState.q !== raw)
+    passageTimer = setTimeout(() => passages(raw, f), 150);
 }
 
 function indexPassageRows() {
@@ -157,22 +182,35 @@ async function passages(raw, f) {
   try {
     const r = await fetch(`/_/search?${p}`, { signal: passageCtl.signal });
     const j = await r.json();
-    if (j.error) html = `<div class="pal-note">${esc(j.error)} Title matches above still work.</div>`;
-    else if (!j.results.length) html = '<div class="pal-note">Nothing found inside notes.</div>';
+    if (j.error)
+      html = `<div class="pal-note">${esc(j.error)} Title matches above still work.</div>`;
+    else if (!j.results.length)
+      html = '<div class="pal-note">Nothing found inside notes.</div>';
     else
       html = j.results
-        .map((x) => `<a class="pal-row" role="option" data-passage-row href="${esc(x.url)}"><div class="t">${esc(x.title)}</div><div class="p">${esc(x.path)}</div><div class="s">${mark(x.snippet, f.words)}</div></a>`)
+        .map(
+          (x) =>
+            `<a class="pal-row" role="option" data-passage-row href="${esc(x.url)}"><div class="t">${esc(x.title)}</div><div class="p">${esc(x.path)}</div><div class="s">${mark(x.snippet, f.words)}</div></a>`,
+        )
         .join("");
   } catch (e) {
     if (e.name === "AbortError") return;
-    html = '<div class="pal-note">Full-text search is unavailable right now.</div>';
+    html =
+      '<div class="pal-note">Full-text search is unavailable right now.</div>';
   }
   passageState = { q: raw, html };
   if (input.value === raw) update();
 }
 
 function paintSel() {
-  resBox.querySelectorAll(".pal-row").forEach((a) => a.setAttribute("aria-selected", a.dataset.i === String(sel) ? "true" : "false"));
+  resBox
+    .querySelectorAll(".pal-row")
+    .forEach((a) =>
+      a.setAttribute(
+        "aria-selected",
+        a.dataset.i === String(sel) ? "true" : "false",
+      ),
+    );
   const cur = resBox.querySelector(`[data-i="${sel}"]`);
   cur?.scrollIntoView({ block: "nearest" });
 }
@@ -196,7 +234,8 @@ input.addEventListener("keydown", (e) => {
     if (url) {
       if (e.metaKey || e.ctrlKey) window.open(url, "_blank", "noopener");
       else location.href = url;
-    } else if (input.value.trim()) location.href = `/search?q=${encodeURIComponent(parseQuery(input.value).text)}`;
+    } else if (input.value.trim())
+      location.href = `/search?q=${encodeURIComponent(parseQuery(input.value).text)}`;
   }
 });
 resBox.addEventListener("mousemove", (e) => {
@@ -211,13 +250,18 @@ resBox.addEventListener("mousemove", (e) => {
 let refreshTimer = 0;
 async function refresh() {
   try {
-    const r = await fetch(location.pathname + location.search, { cache: "no-store", headers: { "x-live": "1" } });
+    const r = await fetch(location.pathname + location.search, {
+      cache: "no-store",
+      headers: { "x-live": "1" },
+    });
     const text = await r.text();
     const doc = new DOMParser().parseFromString(text, "text/html");
     const next = doc.getElementById("shell");
     const cur = document.getElementById("shell");
     if (!next || !cur) return;
-    const wasMissing = (document.body.dataset.slug || "").startsWith("__missing__");
+    const wasMissing = (document.body.dataset.slug || "").startsWith(
+      "__missing__",
+    );
     if (wasMissing && r.ok) {
       location.reload();
       return;
@@ -263,8 +307,16 @@ async function renderMermaid() {
   if (!nodes.length) return;
   try {
     mermaidMod ??= (await import("/_/mermaid/mermaid.esm.min.mjs")).default;
-    const dark = document.documentElement.classList.contains("dark") || (!document.documentElement.classList.contains("light") && matchMedia("(prefers-color-scheme: dark)").matches);
-    mermaidMod.initialize({ startOnLoad: false, theme: dark ? "dark" : "default", securityLevel: "strict", fontFamily: "Inter Variable, sans-serif" });
+    const dark =
+      document.documentElement.classList.contains("dark") ||
+      (!document.documentElement.classList.contains("light") &&
+        matchMedia("(prefers-color-scheme: dark)").matches);
+    mermaidMod.initialize({
+      startOnLoad: false,
+      theme: dark ? "dark" : "default",
+      securityLevel: "strict",
+      fontFamily: "Inter Variable, sans-serif",
+    });
     for (const n of nodes) {
       if (!n.dataset.src) n.dataset.src = n.textContent;
       n.removeAttribute("data-processed");

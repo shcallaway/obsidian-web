@@ -30,17 +30,28 @@ const TOKEN = () => process.env.VAULT_CORTEX_TOKEN ?? "";
 let session: { id: string | null; at: number } | null = null;
 let initializing: Promise<void> | null = null;
 
-export const cortexConfigured = (): boolean => URL_BASE() !== "" && TOKEN() !== "";
+export const cortexConfigured = (): boolean =>
+  URL_BASE() !== "" && TOKEN() !== "";
 
-async function rpc(body: unknown, withSession = true, signal?: AbortSignal): Promise<{ json: any; headers: Headers }> {
+async function rpc(
+  body: unknown,
+  withSession = true,
+  signal?: AbortSignal,
+): Promise<{ json: any; headers: Headers }> {
   const headers: Record<string, string> = {
     "content-type": "application/json",
     accept: "application/json, text/event-stream",
     authorization: `Bearer ${TOKEN()}`,
   };
   if (withSession && session?.id) headers["mcp-session-id"] = session.id;
-  const res = await fetch(new URL("/mcp", URL_BASE()), { method: "POST", headers, body: JSON.stringify(body), signal });
-  if (res.status === 404 || res.status === 400) throw Object.assign(new Error("session"), { stale: true });
+  const res = await fetch(new URL("/mcp", URL_BASE()), {
+    method: "POST",
+    headers,
+    body: JSON.stringify(body),
+    signal,
+  });
+  if (res.status === 404 || res.status === 400)
+    throw Object.assign(new Error("session"), { stale: true });
   if (!res.ok) throw new Error(`vault-cortex HTTP ${res.status}`);
   const text = await res.text();
   const ct = res.headers.get("content-type") ?? "";
@@ -65,12 +76,23 @@ async function rpc(body: unknown, withSession = true, signal?: AbortSignal): Pro
 async function initialize(): Promise<void> {
   session = { id: null, at: Date.now() };
   const { headers, json } = await rpc(
-    { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "obsidian-web", version: "1" } } },
+    {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-03-26",
+        capabilities: {},
+        clientInfo: { name: "obsidian-web", version: "1" },
+      },
+    },
     false,
   );
   if (json?.error) throw new Error("vault-cortex initialize failed");
   session = { id: headers.get("mcp-session-id"), at: Date.now() };
-  await rpc({ jsonrpc: "2.0", method: "notifications/initialized" }).catch(() => undefined);
+  await rpc({ jsonrpc: "2.0", method: "notifications/initialized" }).catch(
+    () => undefined,
+  );
 }
 
 async function ensureSession() {
@@ -81,24 +103,48 @@ async function ensureSession() {
   await initializing;
 }
 
-export async function passageSearch(query: string, filters: SearchFilters, limit = 12): Promise<PassageResult> {
+export async function passageSearch(
+  query: string,
+  filters: SearchFilters,
+  limit = 12,
+): Promise<PassageResult> {
   const t0 = performance.now();
-  if (!cortexConfigured()) return { results: [], mode: "none", ms: 0, error: "Full-text search is not configured." };
+  if (!cortexConfigured())
+    return {
+      results: [],
+      mode: "none",
+      ms: 0,
+      error: "Full-text search is not configured.",
+    };
   const f: Record<string, unknown> = {};
   if (filters.folder) f.folder = filters.folder;
   if (filters.tags?.length) f.tags = filters.tags;
   if (filters.type) f.type = filters.type;
   if (filters.modifiedAfter) f.modified = { after: filters.modifiedAfter };
-  const args = { query, limit, ...(Object.keys(f).length ? { filters: f } : {}) };
+  const args = {
+    query,
+    limit,
+    ...(Object.keys(f).length ? { filters: f } : {}),
+  };
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       await ensureSession();
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), 8000);
-      const { json } = await rpc({ jsonrpc: "2.0", id: Date.now(), method: "tools/call", params: { name: "vault_search", arguments: args } }, true, ctrl.signal).finally(() => clearTimeout(timer));
+      const { json } = await rpc(
+        {
+          jsonrpc: "2.0",
+          id: Date.now(),
+          method: "tools/call",
+          params: { name: "vault_search", arguments: args },
+        },
+        true,
+        ctrl.signal,
+      ).finally(() => clearTimeout(timer));
       if (json?.error) throw new Error("vault-cortex error");
       const textOut: string = json?.result?.content?.[0]?.text ?? "";
-      if (json?.result?.isError) throw new Error("vault-cortex rejected the search");
+      if (json?.result?.isError)
+        throw new Error("vault-cortex rejected the search");
       const parsed = JSON.parse(textOut);
       const results: Passage[] = (parsed.results ?? []).map((r: any) => ({
         path: String(r.path ?? ""),
@@ -109,15 +155,29 @@ export async function passageSearch(query: string, filters: SearchFilters, limit
         type: r.type ?? null,
         modified: r.modified,
       }));
-      return { results, mode: String(parsed.search_mode ?? ""), ms: Math.round(performance.now() - t0) };
+      return {
+        results,
+        mode: String(parsed.search_mode ?? ""),
+        ms: Math.round(performance.now() - t0),
+      };
     } catch (e) {
       const stale = (e as { stale?: boolean }).stale;
       if (stale && attempt === 0) {
         session = null;
         continue;
       }
-      return { results: [], mode: "none", ms: Math.round(performance.now() - t0), error: "Full-text search is unavailable right now." };
+      return {
+        results: [],
+        mode: "none",
+        ms: Math.round(performance.now() - t0),
+        error: "Full-text search is unavailable right now.",
+      };
     }
   }
-  return { results: [], mode: "none", ms: Math.round(performance.now() - t0), error: "Full-text search is unavailable right now." };
+  return {
+    results: [],
+    mode: "none",
+    ms: Math.round(performance.now() - t0),
+    error: "Full-text search is unavailable right now.",
+  };
 }

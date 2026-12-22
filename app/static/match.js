@@ -3,7 +3,14 @@
 // item: [title, url, folder, mtimeMs, type, aliases[], tags[]]
 
 export function parseQuery(raw) {
-  const f = { tags: [], folder: "", type: "", sinceMs: 0, words: [], chips: [] };
+  const f = {
+    tags: [],
+    folder: "",
+    type: "",
+    sinceMs: 0,
+    words: [],
+    chips: [],
+  };
   for (const tok of raw.split(/\s+/).filter(Boolean)) {
     let m;
     if (tok.length > 1 && tok[0] === "#") {
@@ -18,7 +25,9 @@ export function parseQuery(raw) {
     } else if ((m = /^edited:(\d+)([dwmy])$/i.exec(tok))) {
       const n = Number(m[1]);
       const day = 86400000;
-      f.sinceMs = Date.now() - n * day * { d: 1, w: 7, m: 30, y: 365 }[m[2].toLowerCase()];
+      f.sinceMs =
+        Date.now() -
+        n * day * { d: 1, w: 7, m: 30, y: 365 }[m[2].toLowerCase()];
       f.chips.push({ label: `edited ${n}${m[2].toLowerCase()}`, tok });
     } else f.words.push(tok.toLowerCase());
   }
@@ -31,7 +40,13 @@ function wordScore(hay, w) {
   if (i === -1) return 0;
   if (i === 0) return 3;
   const prev = hay[i - 1];
-  return prev === " " || prev === "-" || prev === "/" || prev === "_" || prev === "(" ? 2 : 1;
+  return prev === " " ||
+    prev === "-" ||
+    prev === "/" ||
+    prev === "_" ||
+    prev === "("
+    ? 2
+    : 1;
 }
 
 export function passes(item, f) {
@@ -39,7 +54,12 @@ export function passes(item, f) {
   if (f.type && (item[4] || "").toLowerCase() !== f.type) return false;
   if (f.folder) {
     const folder = (item[2] || "").toLowerCase();
-    if (!(folder === f.folder || folder.startsWith(`${f.folder}/`) || folder.split("/").pop() === f.folder)) return false;
+    if (!(
+      folder === f.folder ||
+      folder.startsWith(`${f.folder}/`) ||
+      folder.split("/").pop() === f.folder
+    ))
+      return false;
   }
   for (const t of f.tags) {
     if (!item[6].some((x) => x === t || x.startsWith(`${t}/`))) return false;
@@ -52,7 +72,8 @@ export function matchTitles(items, f, limit = 8) {
   const out = [];
   const words = f.words;
   if (words.length === 0) {
-    for (const item of items) if (passes(item, f)) out.push({ item, score: item[3], alias: "" });
+    for (const item of items)
+      if (passes(item, f)) out.push({ item, score: item[3], alias: "" });
     out.sort((a, b) => b.score - a.score);
     return out.slice(0, limit);
   }

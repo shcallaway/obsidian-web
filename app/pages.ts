@@ -1,7 +1,9 @@
-// Page templates: server-rendered HTML strings (every dynamic value goes through esc()).
-import { slugTag } from "@quartz-community/utils";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+
+// Page templates: server-rendered HTML strings (every dynamic value goes through esc()).
+import { slugTag } from "@quartz-community/utils";
+
 import { esc, renderCached } from "./markdown.ts";
 import type { Rendered } from "./markdown.ts";
 import { tokenize } from "./obsidian.ts";
@@ -9,20 +11,35 @@ import { splitFrontmatter, urlOf } from "./vault.ts";
 import type { FolderNode, Note, Vault } from "./vault.ts";
 
 export const VAULT_NAME = () => process.env.VAULT_NAME || "Main";
-const dateFmt = new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", month: "short", day: "numeric", year: "numeric" });
-const timeFmt = new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", hour: "numeric", minute: "2-digit" });
+const dateFmt = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/Los_Angeles",
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+});
+const timeFmt = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/Los_Angeles",
+  hour: "numeric",
+  minute: "2-digit",
+});
 export const fmtDate = (ms: number) => dateFmt.format(ms);
-const timeEl = (ms: number) => `<time datetime="${new Date(ms).toISOString()}">${fmtDate(ms)}</time>`;
+const timeEl = (ms: number) =>
+  `<time datetime="${new Date(ms).toISOString()}">${fmtDate(ms)}</time>`;
 
 export function assetVersion(): string {
   return process.env.ASSET_VERSION || "dev";
 }
 
-const ICON_SEARCH = '<svg class="ic" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="9" cy="9" r="5.5"/><path d="m13.2 13.2 3.6 3.6" stroke-linecap="round"/></svg>';
-const CHEV = '<svg class="ic chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 4 4 4-4 4"/></svg>';
-const CHEV_OPEN = '<svg class="ic chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>';
-const ICON_MENU = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M3 6h14M3 10h14M3 14h14"/></svg>';
-const ICON_TOC = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M3 5h14M7 10h10M7 15h10"/></svg>';
+const ICON_SEARCH =
+  '<svg class="ic" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="9" cy="9" r="5.5"/><path d="m13.2 13.2 3.6 3.6" stroke-linecap="round"/></svg>';
+const CHEV =
+  '<svg class="ic chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 4 4 4-4 4"/></svg>';
+const CHEV_OPEN =
+  '<svg class="ic chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>';
+const ICON_MENU =
+  '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M3 6h14M3 10h14M3 14h14"/></svg>';
+const ICON_TOC =
+  '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M3 5h14M7 10h10M7 15h10"/></svg>';
 
 interface Layout {
   title: string;
@@ -36,22 +53,32 @@ interface Layout {
   crumbs?: string;
 }
 
-function railHtml(v: Vault, currentPath: string | undefined, currentFolder: string | undefined): string {
+function railHtml(
+  v: Vault,
+  currentPath: string | undefined,
+  currentFolder: string | undefined,
+): string {
   const recent = v.recent(6);
   const recentHtml = recent
-    .map((n) => `<li><a href="${esc(urlOf(n.slug))}"${n.path === currentPath ? ' aria-current="page"' : ""}>${esc(n.title)}</a></li>`)
+    .map(
+      (n) =>
+        `<li><a href="${esc(urlOf(n.slug))}"${n.path === currentPath ? ' aria-current="page"' : ""}>${esc(n.title)}</a></li>`,
+    )
     .join("");
   const folder = currentFolder ?? "";
   const chain: string[] = [""];
   if (folder) {
     const parts = folder.split("/");
-    for (let i = 1; i <= parts.length; i++) chain.push(parts.slice(0, i).join("/"));
+    for (let i = 1; i <= parts.length; i++)
+      chain.push(parts.slice(0, i).join("/"));
   }
   const lines: string[] = [];
   const walk = (path: string, depth: number) => {
     const f = v.folders.get(path);
     if (!f) return;
-    const subs = [...f.folders].map((p) => v.folders.get(p)!).sort((a, b) => a.name.localeCompare(b.name));
+    const subs = [...f.folders]
+      .map((p) => v.folders.get(p)!)
+      .sort((a, b) => a.name.localeCompare(b.name));
     for (const s of subs) {
       const open = chain.includes(s.path);
       const isCurrent = s.path === folder && currentPath === undefined;
@@ -63,18 +90,21 @@ function railHtml(v: Vault, currentPath: string | undefined, currentFolder: stri
         if (s.path === folder) {
           const shown = s.notes.slice(0, 40);
           for (const n of shown) {
-            lines.push(`<li style="--d:${depth + 1}"><a href="${esc(urlOf(n.slug))}"${n.path === currentPath ? ' aria-current="page"' : ""}>${esc(n.title)}</a></li>`);
+            lines.push(
+              `<li style="--d:${depth + 1}"><a href="${esc(urlOf(n.slug))}"${n.path === currentPath ? ' aria-current="page"' : ""}>${esc(n.title)}</a></li>`,
+            );
           }
-          if (s.notes.length > shown.length) lines.push(`<li style="--d:${depth + 1}"><a class="more" href="${esc(folderUrl(s.path))}">${s.notes.length - shown.length} more</a></li>`);
+          if (s.notes.length > shown.length)
+            lines.push(
+              `<li style="--d:${depth + 1}"><a class="more" href="${esc(folderUrl(s.path))}">${s.notes.length - shown.length} more</a></li>`,
+            );
         }
       }
     }
   };
   walk("", 0);
   const root = v.folders.get("");
-  const rootNotes = root && folder === "" && currentPath
-    ? ""
-    : "";
+  const rootNotes = root && folder === "" && currentPath ? "" : "";
   return `<aside class="rail" id="rail"><a class="vault" href="/"><span class="dot">${esc(VAULT_NAME().slice(0, 1).toUpperCase())}</span>${esc(VAULT_NAME())}</a>
 <button class="searchbtn" type="button" data-open-palette>${ICON_SEARCH}<span>Search</span><kbd>&#8984;K</kbd></button>
 <h6>Recent</h6><ul>${recentHtml}</ul>
@@ -84,10 +114,21 @@ function railHtml(v: Vault, currentPath: string | undefined, currentFolder: stri
 
 export function folderUrl(path: string): string {
   if (path === "") return "/";
-  return `/${path.split("/").map((s) => encodeURIComponent(slugSegment(s))).join("/")}/`;
+  return `/${path
+    .split("/")
+    .map((s) => encodeURIComponent(slugSegment(s)))
+    .join("/")}/`;
 }
 function slugSegment(s: string): string {
-  return s.normalize("NFC").replace(/\s/g, "-").replace(/&/g, "-and-").replace(/%/g, "-percent").replace(/\?/g, "").replace(/#/g, "").replace(/[<>:"|*]/g, "").toLowerCase();
+  return s
+    .normalize("NFC")
+    .replace(/\s/g, "-")
+    .replace(/&/g, "-and-")
+    .replace(/%/g, "-percent")
+    .replace(/\?/g, "")
+    .replace(/#/g, "")
+    .replace(/[<>:"|*]/g, "")
+    .toLowerCase();
 }
 
 export function layout(o: Layout): string {
@@ -127,18 +168,40 @@ function folderCrumbs(folderPath: string, last?: string): string {
   const parts: Array<{ name: string; href?: string }> = [];
   if (folderPath) {
     const segs = folderPath.split("/");
-    for (let i = 0; i < segs.length; i++) parts.push({ name: segs[i]!, href: folderUrl(segs.slice(0, i + 1).join("/")) });
+    for (let i = 0; i < segs.length; i++)
+      parts.push({
+        name: segs[i]!,
+        href: folderUrl(segs.slice(0, i + 1).join("/")),
+      });
   }
   if (last) parts.push({ name: last });
   return crumbs(parts);
 }
 
-const obsidianUrl = (path: string) => `obsidian://open?vault=${encodeURIComponent(VAULT_NAME())}&file=${encodeURIComponent(path.replace(/\.md$/, ""))}`;
+const obsidianUrl = (path: string) =>
+  `obsidian://open?vault=${encodeURIComponent(VAULT_NAME())}&file=${encodeURIComponent(path.replace(/\.md$/, ""))}`;
 
-const HIDDEN_PROPS = new Set(["tags", "tag", "aliases", "alias", "title", "cssclasses", "cssclass", "permalink", "publish", "created", "modified", "date", "updated", "type", "status"]);
+const HIDDEN_PROPS = new Set([
+  "tags",
+  "tag",
+  "aliases",
+  "alias",
+  "title",
+  "cssclasses",
+  "cssclass",
+  "permalink",
+  "publish",
+  "created",
+  "modified",
+  "date",
+  "updated",
+  "type",
+  "status",
+]);
 
 function propValue(v: unknown, vault: Vault, from: Note): string {
-  if (Array.isArray(v)) return v.map((x) => propValue(x, vault, from)).join(", ");
+  if (Array.isArray(v))
+    return v.map((x) => propValue(x, vault, from)).join(", ");
   if (v instanceof Date) return esc(fmtDate(v.getTime()));
   if (v && typeof v === "object") return esc(JSON.stringify(v));
   const s = String(v ?? "");
@@ -147,7 +210,8 @@ function propValue(v: unknown, vault: Vault, from: Note): string {
       if (t.t === "link") {
         const r = vault.resolve(t.target, from.path);
         const label = t.label || t.target;
-        if (r.kind === "note" && r.note) return `<a href="${esc(urlOf(r.note.slug))}">${esc(label)}</a>`;
+        if (r.kind === "note" && r.note)
+          return `<a href="${esc(urlOf(r.note.slug))}">${esc(label)}</a>`;
         return `<span class="unresolved">${esc(label)}</span>`;
       }
       return t.t === "tag" ? `#${esc(t.v)}` : esc(t.t === "hl" ? t.v : t.v);
@@ -156,18 +220,25 @@ function propValue(v: unknown, vault: Vault, from: Note): string {
 }
 
 export function backlinksHtml(v: Vault, note: Note): string {
-  const srcs = [...(v.backlinks.get(note.path) ?? [])].map((p) => v.notes.get(p)!).filter(Boolean);
+  const srcs = [...(v.backlinks.get(note.path) ?? [])]
+    .map((p) => v.notes.get(p)!)
+    .filter(Boolean);
   if (srcs.length === 0) return "";
   srcs.sort((a, b) => b.mtimeMs - a.mtimeMs);
   const shown = srcs.slice(0, 30);
   const rows = shown
     .map((s) => {
-      const folder = s.path.includes("/") ? s.path.slice(0, s.path.lastIndexOf("/")) : "";
+      const folder = s.path.includes("/")
+        ? s.path.slice(0, s.path.lastIndexOf("/"))
+        : "";
       const snip = snippetFor(v, s, note);
       return `<a class="bl" href="${esc(urlOf(s.slug))}"><div class="t">${esc(s.title)}${folder ? `<span class="f">${esc(folder)}</span>` : ""}</div>${snip ? `<div class="s">${snip}</div>` : ""}</a>`;
     })
     .join("");
-  const more = srcs.length > shown.length ? `<p class="lede">${srcs.length - shown.length} more notes link here.</p>` : "";
+  const more =
+    srcs.length > shown.length
+      ? `<p class="lede">${srcs.length - shown.length} more notes link here.</p>`
+      : "";
   return `<section class="linked" aria-label="Linked from"><h2>Linked from</h2>${rows}${more}</section>`;
 }
 
@@ -187,7 +258,15 @@ function snippetFor(v: Vault, from: Note, target: Note): string {
       const r = v.resolve(t.target, from.path);
       if (r.kind === "note" && r.note?.path === target.path) {
         const plain = toks
-          .map((x) => (x.t === "link" ? `\uE000${x.label || x.target || x.anchor}\uE001` : x.t === "text" ? x.v : x.t === "tag" ? `#${x.v}` : x.v))
+          .map((x) =>
+            x.t === "link"
+              ? `\uE000${x.label || x.target || x.anchor}\uE001`
+              : x.t === "text"
+                ? x.v
+                : x.t === "tag"
+                  ? `#${x.v}`
+                  : x.v,
+          )
           .join("")
           .replace(/^[\s>*+\-\d.]+\[?[ xX]?\]?\s*/, "")
           .replace(/[*_`]/g, "");
@@ -195,24 +274,42 @@ function snippetFor(v: Vault, from: Note, target: Note): string {
         const start = Math.max(0, i - 90);
         let cut = plain.slice(start, start + 260);
         if (start > 0) cut = `…${cut}`;
-        return esc(cut).replace(/\uE000/g, "<b>").replace(/\uE001/g, "</b>").replace(/\uE000|\uE001/g, "");
+        return esc(cut)
+          .replace(/\uE000/g, "<b>")
+          .replace(/\uE001/g, "</b>")
+          .replace(/\uE000|\uE001/g, "");
       }
     }
   }
   return "";
 }
 
-export function notePage(v: Vault, note: Note): { html: string; rendered: Rendered } {
+export function notePage(
+  v: Vault,
+  note: Note,
+): { html: string; rendered: Rendered } {
   const rendered = renderCached(v, note);
-  const folder = note.path.includes("/") ? note.path.slice(0, note.path.lastIndexOf("/")) : "";
+  const folder = note.path.includes("/")
+    ? note.path.slice(0, note.path.lastIndexOf("/"))
+    : "";
   const edited = note.modified ?? note.mtimeMs;
   const metaBits: string[] = [`Edited ${timeEl(edited)}`];
   if (note.type) metaBits.push(esc(note.type));
   if (note.status) metaBits.push(esc(note.status));
-  const tagHtml = note.tags.map((t) => `<a class="tag" href="/tags/${esc(slugTag(t))}">#${esc(t)}</a>`).join("");
-  metaBits.push(`<a href="${esc(obsidianUrl(note.path))}">Open in Obsidian</a>`);
+  const tagHtml = note.tags
+    .map((t) => `<a class="tag" href="/tags/${esc(slugTag(t))}">#${esc(t)}</a>`)
+    .join("");
+  metaBits.push(
+    `<a href="${esc(obsidianUrl(note.path))}">Open in Obsidian</a>`,
+  );
   const meta = `<p class="meta">${metaBits.join('<span class="sep">·</span>')}${tagHtml ? `<span class="tags">${tagHtml}</span>` : ""}</p>`;
-  const props = Object.entries(note.props).filter(([k, val]) => !HIDDEN_PROPS.has(k.toLowerCase()) && val !== null && val !== "" && !(Array.isArray(val) && val.length === 0));
+  const props = Object.entries(note.props).filter(
+    ([k, val]) =>
+      !HIDDEN_PROPS.has(k.toLowerCase()) &&
+      val !== null &&
+      val !== "" &&
+      !(Array.isArray(val) && val.length === 0),
+  );
   const propsHtml = props.length
     ? `<dl class="props">${props.map(([k, val]) => `<dt>${esc(k)}</dt><dd>${propValue(val, v, note)}</dd>`).join("")}</dl>`
     : "";
@@ -235,7 +332,9 @@ export function notePage(v: Vault, note: Note): { html: string; rendered: Render
 function listRows(notes: Note[], showFolder = true): string {
   return `<ul class="list">${notes
     .map((n) => {
-      const folder = n.path.includes("/") ? n.path.slice(0, n.path.lastIndexOf("/")) : "";
+      const folder = n.path.includes("/")
+        ? n.path.slice(0, n.path.lastIndexOf("/"))
+        : "";
       return `<li><a class="row" href="${esc(urlOf(n.slug))}"><span class="t">${esc(n.title)}</span>${showFolder && folder ? `<span class="f">${esc(folder)}</span>` : ""}<time datetime="${new Date(n.modified ?? n.mtimeMs).toISOString()}">${fmtDate(n.modified ?? n.mtimeMs)}</time></a></li>`;
     })
     .join("")}</ul>`;
@@ -243,33 +342,89 @@ function listRows(notes: Note[], showFolder = true): string {
 
 export function homePage(v: Vault): string {
   const recent = v.recent(12);
-  const top = [...(v.folders.get("")?.folders ?? [])].map((p) => v.folders.get(p)!).sort((a, b) => a.name.localeCompare(b.name));
-  const cards = top.map((f) => `<a href="${esc(folderUrl(f.path))}"><span>${esc(f.name)}</span><span class="n">${f.total}</span></a>`).join("");
+  const top = [...(v.folders.get("")?.folders ?? [])]
+    .map((p) => v.folders.get(p)!)
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const cards = top
+    .map(
+      (f) =>
+        `<a href="${esc(folderUrl(f.path))}"><span>${esc(f.name)}</span><span class="n">${f.total}</span></a>`,
+    )
+    .join("");
   const body = `<h1 class="page-title">${esc(VAULT_NAME())}</h1><p class="meta">${v.notes.size.toLocaleString("en-US")} notes</p><h2 class="section-title">Recently edited</h2>${listRows(recent)}${cards ? `<h2 class="section-title">Folders</h2><div class="cards">${cards}</div>` : ""}`;
   return layout({ title: VAULT_NAME(), vault: v, body, currentFolder: "" });
 }
 
 export function folderPage(v: Vault, f: FolderNode): string {
-  const subs = [...f.folders].map((p) => v.folders.get(p)!).sort((a, b) => a.name.localeCompare(b.name));
-  const cards = subs.map((s) => `<a href="${esc(folderUrl(s.path))}"><span>${esc(s.name)}</span><span class="n">${s.total}</span></a>`).join("");
-  const notes = [...f.notes].sort((a, b) => (b.modified ?? b.mtimeMs) - (a.modified ?? a.mtimeMs));
-  const parent = f.path.includes("/") ? f.path.slice(0, f.path.lastIndexOf("/")) : "";
+  const subs = [...f.folders]
+    .map((p) => v.folders.get(p)!)
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const cards = subs
+    .map(
+      (s) =>
+        `<a href="${esc(folderUrl(s.path))}"><span>${esc(s.name)}</span><span class="n">${s.total}</span></a>`,
+    )
+    .join("");
+  const notes = [...f.notes].sort(
+    (a, b) => (b.modified ?? b.mtimeMs) - (a.modified ?? a.mtimeMs),
+  );
+  const parent = f.path.includes("/")
+    ? f.path.slice(0, f.path.lastIndexOf("/"))
+    : "";
   const body = `<h1 class="page-title">${esc(f.name)}</h1><p class="meta">${f.total} ${f.total === 1 ? "note" : "notes"}</p>${cards ? `<div class="cards">${cards}</div>` : ""}${notes.length ? listRows(notes, false) : subs.length ? "" : '<p class="state">This folder is empty.</p>'}`;
-  return layout({ title: `${f.name} · ${VAULT_NAME()}`, vault: v, body, currentFolder: f.path, crumbs: folderCrumbs(parent) });
+  return layout({
+    title: `${f.name} · ${VAULT_NAME()}`,
+    vault: v,
+    body,
+    currentFolder: f.path,
+    crumbs: folderCrumbs(parent),
+  });
 }
 
 export function tagPage(v: Vault, tag: string, paths: Set<string>): string {
-  const notes = [...paths].map((p) => v.notes.get(p)!).filter(Boolean).sort((a, b) => (b.modified ?? b.mtimeMs) - (a.modified ?? a.mtimeMs));
-  const children = [...v.tags.keys()].filter((t) => t.startsWith(`${tag}/`) && t.split("/").length === tag.split("/").length + 1).sort();
-  const sub = children.map((t) => `<a href="/tags/${esc(slugTag(t))}"><span>#${esc(t.split("/").pop()!)}</span><span class="n">${v.tags.get(t)!.size}</span></a>`).join("");
+  const notes = [...paths]
+    .map((p) => v.notes.get(p)!)
+    .filter(Boolean)
+    .sort((a, b) => (b.modified ?? b.mtimeMs) - (a.modified ?? a.mtimeMs));
+  const children = [...v.tags.keys()]
+    .filter(
+      (t) =>
+        t.startsWith(`${tag}/`) &&
+        t.split("/").length === tag.split("/").length + 1,
+    )
+    .sort();
+  const sub = children
+    .map(
+      (t) =>
+        `<a href="/tags/${esc(slugTag(t))}"><span>#${esc(t.split("/").pop()!)}</span><span class="n">${v.tags.get(t)!.size}</span></a>`,
+    )
+    .join("");
   const body = `<h1 class="page-title">#${esc(tag)}</h1><p class="meta">${notes.length} ${notes.length === 1 ? "note" : "notes"}</p>${sub ? `<div class="cards">${sub}</div>` : ""}${listRows(notes)}`;
-  return layout({ title: `#${tag} · ${VAULT_NAME()}`, vault: v, body, crumbs: crumbs([{ name: "Tags", href: "/tags" }]) });
+  return layout({
+    title: `#${tag} · ${VAULT_NAME()}`,
+    vault: v,
+    body,
+    crumbs: crumbs([{ name: "Tags", href: "/tags" }]),
+  });
 }
 
 export function tagsIndexPage(v: Vault): string {
-  const top = [...v.tags.keys()].filter((t) => !t.includes("/")).sort((a, b) => v.tags.get(b)!.size - v.tags.get(a)!.size || a.localeCompare(b));
-  const cards = top.map((t) => `<a href="/tags/${esc(slugTag(t))}"><span>#${esc(t)}</span><span class="n">${v.tags.get(t)!.size}</span></a>`).join("");
-  return layout({ title: `Tags · ${VAULT_NAME()}`, vault: v, body: `<h1 class="page-title">Tags</h1><p class="meta">${top.length} tags</p><div class="cards">${cards}</div>` });
+  const top = [...v.tags.keys()]
+    .filter((t) => !t.includes("/"))
+    .sort(
+      (a, b) => v.tags.get(b)!.size - v.tags.get(a)!.size || a.localeCompare(b),
+    );
+  const cards = top
+    .map(
+      (t) =>
+        `<a href="/tags/${esc(slugTag(t))}"><span>#${esc(t)}</span><span class="n">${v.tags.get(t)!.size}</span></a>`,
+    )
+    .join("");
+  return layout({
+    title: `Tags · ${VAULT_NAME()}`,
+    vault: v,
+    body: `<h1 class="page-title">Tags</h1><p class="meta">${top.length} tags</p><div class="cards">${cards}</div>`,
+  });
 }
 
 export interface SearchRow {
@@ -278,27 +433,51 @@ export interface SearchRow {
   path: string;
   snippet?: string;
 }
-export function searchPage(v: Vault, q: string, titleRows: SearchRow[], passages: SearchRow[], error?: string): string {
-  const row = (r: SearchRow) => `<a class="bl" href="${esc(r.url)}"><div class="t">${esc(r.title)}<span class="f">${esc(r.path)}</span></div>${r.snippet ? `<div class="s">${esc(r.snippet)}</div>` : ""}</a>`;
+export function searchPage(
+  v: Vault,
+  q: string,
+  titleRows: SearchRow[],
+  passages: SearchRow[],
+  error?: string,
+): string {
+  const row = (r: SearchRow) =>
+    `<a class="bl" href="${esc(r.url)}"><div class="t">${esc(r.title)}<span class="f">${esc(r.path)}</span></div>${r.snippet ? `<div class="s">${esc(r.snippet)}</div>` : ""}</a>`;
   const body = `<h1 class="page-title">Search</h1><form class="meta" action="/search" method="get" role="search"><input name="q" value="${esc(q)}" aria-label="Search notes" style="width:min(28rem,100%);height:2.5rem;padding:0 .75rem;border:0;border-radius:8px;background:var(--muted);color:var(--foreground);font:inherit"></form>
 ${titleRows.length ? `<section class="linked"><h2>Titles</h2>${titleRows.map(row).join("")}</section>` : ""}
 <section class="linked"><h2>In notes</h2>${error ? `<p class="state">${esc(error)}</p>` : passages.length ? passages.map(row).join("") : q ? '<p class="state">Nothing found inside notes.</p>' : ""}</section>`;
   return layout({ title: `Search · ${VAULT_NAME()}`, vault: v, body });
 }
 
-export function notFoundPage(v: Vault, urlPath: string, lastSyncAt: number | null): string {
-  const name = decodeURIComponent(urlPath.split("/").filter(Boolean).pop() ?? "").replace(/-/g, " ");
+export function notFoundPage(
+  v: Vault,
+  urlPath: string,
+  lastSyncAt: number | null,
+): string {
+  const name = decodeURIComponent(
+    urlPath.split("/").filter(Boolean).pop() ?? "",
+  ).replace(/-/g, " ");
   const similar = v.similar(name);
-  const synced = lastSyncAt ? `Last synced ${timeFmt.format(lastSyncAt * 1000)} PT.` : "The vault has not synced yet.";
+  const synced = lastSyncAt
+    ? `Last synced ${timeFmt.format(lastSyncAt * 1000)} PT.`
+    : "The vault has not synced yet.";
   const list = similar.length
     ? `<p class="lede" style="margin-top:1.5rem">Did you mean</p><ul class="suggest">${similar.map((n) => `<li><a href="${esc(urlOf(n.slug))}">${esc(n.title)}</a></li>`).join("")}</ul>`
     : "";
   const body = `<h1 class="page-title">Not here yet</h1><div class="state"><strong>There is no note at this address.</strong> ${esc(synced)} If it was just written, this page opens by itself the moment the note arrives.</div>${list}`;
-  return layout({ title: `Not found · ${VAULT_NAME()}`, vault: v, body, slug: `__missing__${urlPath}` });
+  return layout({
+    title: `Not found · ${VAULT_NAME()}`,
+    vault: v,
+    body,
+    slug: `__missing__${urlPath}`,
+  });
 }
 
 export function errorPage(v: Vault, message: string): string {
-  return layout({ title: `Error · ${VAULT_NAME()}`, vault: v, body: `<h1 class="page-title">Something went wrong</h1><div class="state">${esc(message)}</div>` });
+  return layout({
+    title: `Error · ${VAULT_NAME()}`,
+    vault: v,
+    body: `<h1 class="page-title">Something went wrong</h1><div class="state">${esc(message)}</div>`,
+  });
 }
 
 export function indexingPage(): string {

@@ -3,7 +3,14 @@
 
 export type Token =
   | { t: "text"; v: string }
-  | { t: "link"; embed: boolean; target: string; anchor: string; label: string; raw: string }
+  | {
+      t: "link";
+      embed: boolean;
+      target: string;
+      anchor: string;
+      label: string;
+      raw: string;
+    }
   | { t: "tag"; v: string }
   | { t: "hl"; v: string };
 
@@ -12,7 +19,11 @@ export type Token =
 const TOKEN_RE =
   /(!?)\[\[([^\]\n]+?)\]\]|==([^=\s](?:[^=\n]*?[^=\s])?)==|(^|[\s([{,;>])#((?:[\p{L}\p{N}_\-/]*[\p{L}_\-/][\p{L}\p{N}_\-/]*))/gu;
 
-export function splitWikilink(inner: string): { target: string; anchor: string; label: string } {
+export function splitWikilink(inner: string): {
+  target: string;
+  anchor: string;
+  label: string;
+} {
   // `\|` can survive inside table cells that were not unescaped.
   const text = inner.replace(/\\\|/g, "|");
   const bar = text.indexOf("|");
@@ -31,7 +42,12 @@ export function tokenize(text: string): Token[] {
   for (let m = TOKEN_RE.exec(text); m; m = TOKEN_RE.exec(text)) {
     if (m[2] !== undefined) {
       if (m.index > last) out.push({ t: "text", v: text.slice(last, m.index) });
-      out.push({ t: "link", embed: m[1] === "!", raw: m[0], ...splitWikilink(m[2]) });
+      out.push({
+        t: "link",
+        embed: m[1] === "!",
+        raw: m[0],
+        ...splitWikilink(m[2]),
+      });
       last = m.index + m[0].length;
     } else if (m[3] !== undefined) {
       if (m.index > last) out.push({ t: "text", v: text.slice(last, m.index) });
@@ -98,14 +114,19 @@ export function stripComments(src: string): string {
 }
 
 const CALLOUT_RE = /^\[!([A-Za-z0-9_-]+)\]([+-]?)[ \t]*(.*)$/;
-export function parseCalloutHead(firstLine: string): { type: string; fold: string; title: string } | null {
+export function parseCalloutHead(
+  firstLine: string,
+): { type: string; fold: string; title: string } | null {
   const m = CALLOUT_RE.exec(firstLine);
   if (!m) return null;
   return { type: m[1]!.toLowerCase(), fold: m[2]!, title: m[3]!.trim() };
 }
 
 export type Tone = "info" | "success" | "warning" | "danger" | "neutral";
-const CALLOUTS: Record<string, { tone: Tone; icon: string; canonical: string }> = {};
+const CALLOUTS: Record<
+  string,
+  { tone: Tone; icon: string; canonical: string }
+> = {};
 function reg(names: string[], tone: Tone, icon: string) {
   for (const n of names) CALLOUTS[n] = { tone, icon, canonical: names[0]! };
 }
@@ -124,11 +145,35 @@ reg(["example"], "neutral", "list");
 reg(["quote", "cite"], "neutral", "quote");
 
 export function calloutKind(type: string) {
-  return CALLOUTS[type] ?? { tone: "info" as Tone, icon: "pencil", canonical: "note" };
+  return (
+    CALLOUTS[type] ?? {
+      tone: "info" as Tone,
+      icon: "pencil",
+      canonical: "note",
+    }
+  );
 }
 
-export const IMAGE_EXT = new Set(["png", "jpg", "jpeg", "gif", "svg", "webp", "avif", "bmp", "ico"]);
-export const AUDIO_EXT = new Set(["mp3", "wav", "m4a", "ogg", "flac", "3gp", "webm-audio"]);
+export const IMAGE_EXT = new Set([
+  "png",
+  "jpg",
+  "jpeg",
+  "gif",
+  "svg",
+  "webp",
+  "avif",
+  "bmp",
+  "ico",
+]);
+export const AUDIO_EXT = new Set([
+  "mp3",
+  "wav",
+  "m4a",
+  "ogg",
+  "flac",
+  "3gp",
+  "webm-audio",
+]);
 export const VIDEO_EXT = new Set(["mp4", "webm", "ogv", "mov", "mkv"]);
 
 export function extOf(name: string): string {
@@ -139,7 +184,10 @@ export function extOf(name: string): string {
 /** `^block-id` at the end of a line of text. */
 export const BLOCK_ID_RE = /(?:^|\s)\^([A-Za-z0-9-]+)\s*$/;
 
-export function sizeFromLabel(label: string): { width?: number; height?: number } {
+export function sizeFromLabel(label: string): {
+  width?: number;
+  height?: number;
+} {
   const m = /^(\d+)(?:x(\d+))?$/.exec(label.trim());
   if (!m) return {};
   return { width: Number(m[1]), height: m[2] ? Number(m[2]) : undefined };
