@@ -16,7 +16,7 @@ import { streamSSE } from "hono/streaming";
 import { cortexConfigured } from "./cortex.ts";
 import { pageResponse, serveAsset, setupProxy } from "./http.ts";
 import { errorMessage, log, nowIso } from "./log.ts";
-import { initRenderer } from "./markdown.ts";
+import { initRenderer } from "./markdown-hast.ts";
 import {
   folderPage,
   folderUrl,

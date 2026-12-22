@@ -4,8 +4,8 @@ import { join } from "node:path";
 // Markdown to HTML with Obsidian's syntax: wikilinks and embeds (notes, headings, blocks, images,
 // pdf, audio, video), callouts, inline tags, highlights, block ids, hidden comments. Raw HTML in a
 // note is sanitised; everything this module generates is trusted markup.
-import { slugHeading, HeadingSlugger, slugTag } from "@quartz-community/utils";
-import type { Element, Root as HRoot } from "hast";
+import { slugHeading, slugTag } from "@quartz-community/utils";
+import type { Root as HRoot } from "hast";
 import type {
   Blockquote,
   Html,
@@ -23,12 +23,11 @@ import rehypeStringify from "rehype-stringify";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import remarkRehype from "remark-rehype";
-import { createHighlighter } from "shiki";
-import type { Highlighter } from "shiki";
 import { unified } from "unified";
 import { visit } from "unist-util-visit";
 import { VFile } from "vfile";
 
+import { rehypePost } from "./markdown-hast.ts";
 import {
   AUDIO_EXT,
   BLOCK_ID_RE,
@@ -117,91 +116,6 @@ function sanitizeHtml(html: string): string {
   }
 }
 
-// ---- code highlighting ----
-const LANGS = [
-  "javascript",
-  "typescript",
-  "tsx",
-  "jsx",
-  "json",
-  "jsonc",
-  "yaml",
-  "toml",
-  "bash",
-  "shellscript",
-  "shell",
-  "sh",
-  "python",
-  "go",
-  "rust",
-  "sql",
-  "html",
-  "css",
-  "scss",
-  "markdown",
-  "diff",
-  "dockerfile",
-  "ini",
-  "xml",
-  "java",
-  "c",
-  "cpp",
-  "csharp",
-  "ruby",
-  "php",
-  "swift",
-  "kotlin",
-  "lua",
-  "make",
-  "graphql",
-  "hcl",
-  "nginx",
-  "regex",
-  "powershell",
-  "log",
-];
-let highlighter: Highlighter | null = null;
-export async function initRenderer(): Promise<void> {
-  highlighter = await createHighlighter({
-    themes: ["github-light", "github-dark"],
-    langs: LANGS,
-  });
-}
-const LANG_ALIAS: Record<string, string> = {
-  js: "javascript",
-  ts: "typescript",
-  py: "python",
-  yml: "yaml",
-  zsh: "bash",
-  console: "shellscript",
-  terraform: "hcl",
-  md: "markdown",
-  rs: "rust",
-  "c++": "cpp",
-  "c#": "csharp",
-  rb: "ruby",
-  text: "",
-  txt: "",
-  plaintext: "",
-};
-
-function highlight(code: string, langRaw: string): string | null {
-  if (!highlighter) return null;
-  let lang = (LANG_ALIAS[langRaw.toLowerCase()] ?? langRaw).toLowerCase();
-  if (!lang) return null;
-  if (!highlighter.getLoadedLanguages().includes(lang)) return null;
-  try {
-    return highlighter.codeToHtml(code, {
-      lang,
-      themes: { light: "github-light", dark: "github-dark" },
-      defaultColor: false,
-    });
-  } catch {
-    lang = "";
-    return null;
-  }
-}
-
 // ---- processors ----
 const front = unified().use(remarkParse).use(remarkGfm);
 const back = unified()
@@ -213,98 +127,6 @@ const back = unified()
   .use(rehypeRaw)
   .use(rehypePost)
   .use(rehypeStringify, { allowDangerousHtml: true });
-
-function rehypePost() {
-  return (tree: HRoot, file: VFile) => {
-    const ctx = file.data.ctx as RenderCtx;
-    const slugger = new HeadingSlugger();
-    visit(tree, "element", (node: Element, index, parent) => {
-      if (/^h[1-6]$/.test(node.tagName)) {
-        const text = hastText(node);
-        const id = slugger.slug(text);
-        if (ctx.depth === 0) {
-          node.properties = { ...node.properties, id };
-          ctx.toc.push({ depth: Number(node.tagName[1]), text, id });
-        } else {
-          node.tagName = "p";
-          node.properties = {
-            ...node.properties,
-            className: ["embed-heading"],
-          };
-        }
-      } else if (
-        node.tagName === "pre" &&
-        parent &&
-        typeof index === "number"
-      ) {
-        const code = node.children.find(
-          (c): c is Element => c.type === "element" && c.tagName === "code",
-        );
-        if (!code) return;
-        const cls = (code.properties?.className as string[] | undefined) ?? [];
-        const lang = (cls.find((c) => c.startsWith("language-")) ?? "").slice(
-          9,
-        );
-        const text = hastText(code).replace(/\n$/, "");
-        if (lang === "mermaid") {
-          ctx.mermaid = true;
-          parent.children[index] = {
-            type: "element",
-            tagName: "pre",
-            properties: { className: ["mermaid"] },
-            children: [{ type: "text", value: text }],
-          };
-          return;
-        }
-        const hl = highlight(text, lang);
-        const inner: Element["children"] = hl
-          ? [{ type: "raw", value: hl } as unknown as Element]
-          : [
-              {
-                type: "element",
-                tagName: "pre",
-                properties: {},
-                children: [
-                  {
-                    type: "element",
-                    tagName: "code",
-                    properties: {},
-                    children: [{ type: "text", value: text }],
-                  },
-                ],
-              },
-            ];
-        const wrap: Element = {
-          type: "element",
-          tagName: "div",
-          properties: { className: ["code"] },
-          children: [
-            ...(lang
-              ? [
-                  {
-                    type: "element" as const,
-                    tagName: "div",
-                    properties: { className: ["code-lang"] },
-                    children: [{ type: "text" as const, value: lang }],
-                  },
-                ]
-              : []),
-            ...inner,
-          ],
-        };
-        parent.children[index] = wrap;
-        return "skip";
-      }
-      return undefined;
-    });
-  };
-}
-
-function hastText(node: unknown): string {
-  const n = node as { type: string; value?: string; children?: unknown[] };
-  if (n.type === "text") return n.value ?? "";
-  return (n.children ?? []).map(hastText).join("");
-}
 
 // ---- Obsidian transform on mdast ----
 const text = (value: string): Text => ({ type: "text", value });
