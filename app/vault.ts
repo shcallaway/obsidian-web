@@ -23,7 +23,7 @@ import {
 } from "./vault-parse.ts";
 import type { Asset, LinkRef, Note } from "./vault-parse.ts";
 
-export interface Resolved {
+interface Resolved {
   kind: "note" | "asset" | "none";
   note?: Note | undefined;
   asset?: Asset | undefined;
@@ -37,7 +37,7 @@ export interface FolderNode {
   total: number; // notes in the whole branch
 }
 
-export type VaultEvent = {
+type VaultEvent = {
   kind: "change";
   generation: number;
   reindexMs: number;
@@ -230,14 +230,14 @@ export class Vault {
       const m = Math.floor(st.mtimeMs);
       if (isMd) {
         const prev = this.notes.get(path);
-        if (prev && prev.mtimeMs === m && prev.size === st.size) continue;
+        if (prev?.mtimeMs === m && prev.size === st.size) continue;
         this.notes.set(path, this.readNote(path, m, st.size));
         changed++;
       } else {
         const ext = extOf(path);
         if (ext === "html" || ext === "htm") continue;
         const prev = this.assets.get(path);
-        if (prev && prev.mtimeMs === m && prev.size === st.size) continue;
+        if (prev?.mtimeMs === m && prev.size === st.size) continue;
         this.assets.set(path, {
           path,
           slug: fileSlug(path),
@@ -274,7 +274,7 @@ export class Vault {
         { recursive: true, persistent: false },
         (_ev, filename) => {
           if (filename === null) this.fullDirty = true;
-          else this.dirty.add(String(filename).split("\\").join("/"));
+          else this.dirty.add(filename.split("\\").join("/"));
           if (this.dirtyTimer !== null) return;
           this.dirtyTimer = setTimeout(() => {
             this.dirtyTimer = null;
@@ -488,7 +488,7 @@ export class Vault {
         if (n) return { kind: "note", note: n };
       }
     }
-    if (!isNoteName || (ext !== "" && !hasMd && ext in KNOWN_FILE_EXT)) {
+    if (!isNoteName) {
       const lower = t.toLowerCase();
       const a = this.assetByPathLower.get(lower);
       if (a) return { kind: "asset", asset: a };
@@ -499,8 +499,7 @@ export class Vault {
       );
       const pick = pickNearest(cands, fromDir);
       if (pick) return { kind: "asset", asset: pick };
-      if (ext !== "" && !hasMd && ext in KNOWN_FILE_EXT)
-        return { kind: "none" };
+      return { kind: "none" };
     }
     const lower = t.replace(/\.md$/i, "").toLowerCase();
     const exact = this.byPathLower.get(lower);
@@ -598,7 +597,7 @@ function pickNearest<T extends { path: string }>(
   fromDir: string,
 ): T | undefined {
   if (cands.length === 0) return undefined;
-  if (cands.length === 1) return cands[0];
+  if (cands.length === 1) return cands.at(0);
   const score = (c: T) => {
     const dir = c.path.includes("/")
       ? c.path.slice(0, c.path.lastIndexOf("/"))
@@ -611,9 +610,9 @@ function pickNearest<T extends { path: string }>(
     while (i < a.length && i < b.length && a[i] === b[i]) i++;
     return -i * 10 + c.path.split("/").length;
   };
-  return cands.toSorted(
-    (x, y) => score(x) - score(y) || (x.path < y.path ? -1 : 1),
-  )[0];
+  return cands
+    .toSorted((x, y) => score(x) - score(y) || (x.path < y.path ? -1 : 1))
+    .at(0);
 }
 
 const norm = (s: string) =>

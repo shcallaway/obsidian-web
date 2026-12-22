@@ -12,7 +12,7 @@ import { splitFrontmatter, urlOf } from "./vault-parse.ts";
 import type { Note } from "./vault-parse.ts";
 import type { FolderNode, Vault } from "./vault.ts";
 
-export const VAULT_NAME = () => orDefault(process.env.VAULT_NAME, "Main");
+const VAULT_NAME = () => orDefault(process.env.VAULT_NAME, "Main");
 const dateFmt = new Intl.DateTimeFormat("en-US", {
   timeZone: "America/Los_Angeles",
   month: "short",
@@ -24,11 +24,11 @@ const timeFmt = new Intl.DateTimeFormat("en-US", {
   hour: "numeric",
   minute: "2-digit",
 });
-export const fmtDate = (ms: number) => dateFmt.format(ms);
+const fmtDate = (ms: number) => dateFmt.format(ms);
 const timeEl = (ms: number) =>
   `<time datetime="${new Date(ms).toISOString()}">${fmtDate(ms)}</time>`;
 
-export function assetVersion(): string {
+function assetVersion(): string {
   return orDefault(process.env.ASSET_VERSION, "dev");
 }
 
@@ -131,7 +131,7 @@ function slugSegment(s: string): string {
     .toLowerCase();
 }
 
-export function layout(o: Layout): string {
+function layout(o: Layout): string {
   const v = o.vault;
   const toc = (o.toc ?? []).filter((h) => h.depth >= 2 && h.depth <= 3);
   const showToc = toc.length >= 3;
@@ -199,12 +199,19 @@ const HIDDEN_PROPS = new Set([
   "status",
 ]);
 
+function scalarText(v: unknown): string {
+  if (typeof v === "string") return v;
+  if (typeof v === "number" || typeof v === "boolean" || typeof v === "bigint")
+    return String(v);
+  return "";
+}
+
 function propValue(v: unknown, vault: Vault, from: Note): string {
   if (Array.isArray(v))
     return v.map((x) => propValue(x, vault, from)).join(", ");
   if (v instanceof Date) return esc(fmtDate(v.getTime()));
   if (typeof v === "object" && v !== null) return esc(JSON.stringify(v));
-  const s = String(v ?? "");
+  const s = scalarText(v);
   return tokenize(s)
     .map((t) => {
       if (t.t === "link") {
@@ -219,7 +226,7 @@ function propValue(v: unknown, vault: Vault, from: Note): string {
     .join("");
 }
 
-export function backlinksHtml(v: Vault, note: Note): string {
+function backlinksHtml(v: Vault, note: Note): string {
   const srcs = lookupAll(v.notes, v.backlinks.get(note.path) ?? []);
   if (srcs.length === 0) return "";
   srcs.sort((a, b) => b.mtimeMs - a.mtimeMs);

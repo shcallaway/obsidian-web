@@ -43,11 +43,11 @@ export function parseQuery(raw) {
       f.folder = tok.slice(1).toLowerCase();
       f.chips.push({ label: tok, tok });
     } else if (typeMatch !== null) {
-      f.type = (typeMatch[1] ?? "").toLowerCase();
+      f.type = (typeMatch.at(1) ?? "").toLowerCase();
       f.chips.push({ label: tok, tok });
     } else if (editedMatch !== null) {
       const n = Number(editedMatch[1]);
-      const unit = (editedMatch[2] ?? "d").toLowerCase();
+      const unit = (editedMatch.at(2) ?? "d").toLowerCase();
       const day = 86400000;
       f.sinceMs = Date.now() - n * day * (UNIT_DAYS[unit] ?? 1);
       f.chips.push({ label: `edited ${n}${unit}`, tok });
@@ -173,7 +173,7 @@ export function highlight(text, words) {
   /** @type {Array<[number, number]>} */
   const merged = [];
   for (const r of ranges) {
-    const last = merged[merged.length - 1];
+    const last = merged.at(-1);
     if (last !== undefined && r[0] <= last[1])
       last[1] = Math.max(last[1], r[1]);
     else merged.push([r[0], r[1]]);

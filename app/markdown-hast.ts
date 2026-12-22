@@ -124,7 +124,7 @@ export function rehypePost() {
         const code = node.children.find(
           (c): c is Element => c.type === "element" && c.tagName === "code",
         );
-        if (code === undefined) return;
+        if (code === undefined) return undefined;
         const rawCls = code.properties.className;
         const cls = Array.isArray(rawCls) ? rawCls.map(String) : [];
         const lang = (cls.find((c) => c.startsWith("language-")) ?? "").slice(
@@ -139,7 +139,7 @@ export function rehypePost() {
             properties: { className: ["mermaid"] },
             children: [{ type: "text", value: text }],
           };
-          return;
+          return undefined;
         }
         const hl = highlight(text, lang);
         const inner: Element["children"] =

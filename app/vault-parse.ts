@@ -20,7 +20,7 @@ import { z } from "zod";
 import { isRecord } from "./guards.ts";
 import { BLOCK_ID_RE, stripComments, tokenize } from "./obsidian.ts";
 
-export interface Heading {
+interface Heading {
   depth: number;
   text: string;
   id: string;
@@ -113,9 +113,9 @@ function toStringList(v: unknown): string[] {
       .split(/[,\n]/)
       .map((s) => s.trim())
       .filter((s) => s !== "");
-  return [String(v)];
+  return typeof v === "number" || typeof v === "boolean" ? [String(v)] : [];
 }
-export function normTag(t: string): string {
+function normTag(t: string): string {
   return t.replace(/^#/, "").replace(/\/+$/, "").trim();
 }
 function parseDate(v: unknown): number | null {
@@ -140,7 +140,7 @@ function frontmatterType(v: unknown): string {
   if (typeof v === "string") return v;
   if (Array.isArray(v)) {
     const first: unknown = v[0];
-    return first === undefined || first === null ? "" : String(first);
+    return typeof first === "string" ? first : "";
   }
   return "";
 }

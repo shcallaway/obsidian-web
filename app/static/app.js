@@ -199,7 +199,7 @@ need("#pal-close", HTMLElement).addEventListener("click", closePalette);
 chipBox.addEventListener("click", (e) => {
   const b = closest(e, "[data-chip]");
   if (!(b instanceof HTMLElement)) return;
-  const tok = currentChips[Number(b.dataset["chip"])]?.tok;
+  const tok = currentChips.at(Number(b.dataset["chip"]))?.tok;
   if (tok === undefined) return;
   input.value = input.value
     .split(/\s+/)
@@ -353,7 +353,7 @@ input.addEventListener("keydown", (e) => {
     paintSel();
   } else if (e.key === "Enter") {
     e.preventDefault();
-    const url = rows[sel];
+    const url = rows.at(sel);
     if (url !== undefined && url !== "") {
       if (e.metaKey || e.ctrlKey) window.open(url, "_blank", "noopener");
       else location.href = url;
@@ -480,9 +480,9 @@ async function renderMermaid() {
       fontFamily: "Inter Variable, sans-serif",
     });
     for (const n of nodes) {
-      n.dataset["src"] ??= n.textContent ?? "";
+      if (!n.hasAttribute("data-src")) n.dataset["src"] = n.textContent;
       n.removeAttribute("data-processed");
-      n.textContent = n.dataset["src"];
+      n.textContent = n.getAttribute("data-src");
     }
     await mermaidMod.run({ nodes });
   } catch {

@@ -214,7 +214,7 @@ function renderEmbeddedBody(
   file.data.ctx = sub;
   const hast = back.runSync(sectioned, file);
   if (sub.mermaid) parent.mermaid = true;
-  return String(back.stringify(hast, file));
+  return back.stringify(hast, file);
 }
 
 function selectSection(tree: Root, anchor: string): RootContent[] {
@@ -555,7 +555,7 @@ function safeDecode(s: string): string {
   }
 }
 
-export function renderMarkdown(
+function renderMarkdown(
   vault: Vault,
   note: Note,
   src: string,
@@ -583,7 +583,7 @@ export function renderMarkdown(
   const file = new VFile();
   file.data.ctx = ctx;
   const hast = back.runSync(tree, file);
-  const out = String(back.stringify(hast, file));
+  const out = back.stringify(hast, file);
   return { html: out, toc: ctx.toc, deps: [...ctx.deps], mermaid: ctx.mermaid };
 }
 
@@ -627,8 +627,4 @@ export function renderCached(vault: Vault, note: Note): Rendered {
     if (oldest !== undefined) cache.delete(oldest);
   }
   return r;
-}
-
-export function cacheSize(): number {
-  return cache.size;
 }

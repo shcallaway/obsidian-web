@@ -1,7 +1,7 @@
 // Obsidian syntax rules shared by the indexer and the renderer, so both read a note the same way:
 // wikilinks and embeds, inline tags, ==highlights==, %%comments%% and ^block ids.
 
-export type Token =
+type Token =
   | { t: "text"; v: string }
   | {
       t: "link";
@@ -19,7 +19,7 @@ export type Token =
 const TOKEN_RE =
   /(!?)\[\[([^\]\n]+?)\]\]|==([^=\s](?:[^=\n]*?[^=\s])?)==|(^|[\s([{,;>])#((?:[\p{L}\p{N}_\-/]*[\p{L}_\-/][\p{L}\p{N}_\-/]*))/gu;
 
-export function splitWikilink(inner: string): {
+function splitWikilink(inner: string): {
   target: string;
   anchor: string;
   label: string;
@@ -126,7 +126,7 @@ export function parseCalloutHead(
   };
 }
 
-export type Tone = "info" | "success" | "warning" | "danger" | "neutral";
+type Tone = "info" | "success" | "warning" | "danger" | "neutral";
 const CALLOUTS: Record<
   string,
   { tone: Tone; icon: string; canonical: string }
@@ -151,7 +151,7 @@ reg(["quote", "cite"], "neutral", "quote");
 export function calloutKind(type: string) {
   return (
     CALLOUTS[type] ?? {
-      tone: "info" as Tone,
+      tone: "info",
       icon: "pencil",
       canonical: "note",
     }

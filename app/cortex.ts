@@ -19,7 +19,7 @@ export interface SearchFilters {
   type?: string;
   modifiedAfter?: string;
 }
-export interface PassageResult {
+interface PassageResult {
   results: Passage[];
   mode: string;
   ms: number;

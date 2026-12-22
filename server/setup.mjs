@@ -330,7 +330,7 @@ async function handle(req, res) {
 }
 
 createServer((req, res) => {
-  handle(req, res).catch((e) => {
+  handle(req, res).catch((/** @type {unknown} */ e) => {
     console.error("setup error:", e instanceof Error ? e.message : String(e));
   });
 }).listen(PORT, "127.0.0.1", () => {
