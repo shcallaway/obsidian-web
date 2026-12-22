@@ -9,6 +9,8 @@ import type { Root as HRoot } from "hast";
 import type {
   Blockquote,
   Html,
+  Image,
+  Link,
   Paragraph,
   PhrasingContent,
   Root,
@@ -24,9 +26,10 @@ import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import remarkRehype from "remark-rehype";
 import { unified } from "unified";
-import { visit } from "unist-util-visit";
+import { SKIP, visit } from "unist-util-visit";
 import { VFile } from "vfile";
 
+import { firstNonEmpty } from "./guards.ts";
 import { rehypePost } from "./markdown-hast.ts";
 import {
   AUDIO_EXT,
@@ -280,32 +283,41 @@ function transform(tree: Root, ctx: RenderCtx): void {
   visit(tree, "html", (node: Html) => {
     node.value = sanitizeHtml(node.value);
   });
-  // 2. Callouts.
+  transformCallouts(tree);
+  transformBlockIds(tree);
+  transformInline(tree, ctx);
+  transformEmbedParagraphs(tree);
+}
+
+// 2. Callouts.
+function transformCallouts(tree: Root): void {
   visit(tree, "blockquote", (node: Blockquote) => {
     const first = node.children[0];
-    if (!first || first.type !== "paragraph") return;
+    if (first?.type !== "paragraph") return;
     const t0 = first.children[0];
-    if (!t0 || t0.type !== "text") return;
+    if (t0?.type !== "text") return;
     const nl = t0.value.indexOf("\n");
     const head = parseCalloutHead(nl === -1 ? t0.value : t0.value.slice(0, nl));
-    if (!head) return;
+    if (head === null) return;
     const kind = calloutKind(head.type);
-    const title =
-      head.title || head.type.charAt(0).toUpperCase() + head.type.slice(1);
+    const title = firstNonEmpty(
+      head.title,
+      head.type.charAt(0).toUpperCase() + head.type.slice(1),
+    );
     // Remove the marker line; keep the rest of the first paragraph.
     if (nl === -1) first.children.shift();
     else t0.value = t0.value.slice(nl + 1);
     const bodyChildren =
       first.children.length === 0 ? node.children.slice(1) : node.children;
-    const titleNode: RootContent = html(
+    const titleNode = html(
       `<div class="callout-title">${icon(kind.icon)}<span>${esc(title)}</span></div>`,
     );
-    const body: RootContent = {
+    const body: Blockquote = {
       type: "blockquote",
       children: bodyChildren,
       data: { hName: "div", hProperties: { className: ["callout-body"] } },
-    } as RootContent;
-    node.children = [titleNode as never, body as never];
+    };
+    node.children = [titleNode, body];
     node.data = {
       hName: "div",
       hProperties: {
@@ -316,165 +328,191 @@ function transform(tree: Root, ctx: RenderCtx): void {
       },
     };
   });
-  // 3. Block ids.
-  const stripBlockId = (p: Paragraph): string | null => {
-    const last = p.children[p.children.length - 1];
-    if (!last || last.type !== "text") return null;
-    const m = BLOCK_ID_RE.exec(last.value);
-    if (!m) return null;
-    last.value = last.value.slice(0, last.value.length - m[0].length);
-    if (last.value === "") p.children.pop();
-    return m[1]!.toLowerCase();
-  };
+}
+
+// 3. Block ids.
+function stripBlockId(p: Paragraph): string | null {
+  const last = p.children[p.children.length - 1];
+  if (last?.type !== "text") return null;
+  const m = BLOCK_ID_RE.exec(last.value);
+  const id = m?.[1];
+  if (m === null || id === undefined) return null;
+  last.value = last.value.slice(0, last.value.length - m[0].length);
+  if (last.value === "") p.children.pop();
+  return id.toLowerCase();
+}
+
+function transformBlockIds(tree: Root): void {
   visit(tree, "paragraph", (p: Paragraph, index, parent) => {
     const id = stripBlockId(p);
-    if (!id) return;
+    if (id === null) return undefined;
+    const prev =
+      parent !== undefined && index !== undefined && index > 0
+        ? parent.children[index - 1]
+        : undefined;
     if (
       p.children.length === 0 &&
-      parent &&
-      typeof index === "number" &&
-      index > 0
+      parent !== undefined &&
+      index !== undefined &&
+      prev !== undefined
     ) {
-      const prev = parent.children[index - 1] as RootContent;
       prev.data = {
         ...prev.data,
         hProperties: {
-          ...(prev.data as { hProperties?: object } | undefined)?.hProperties,
+          ...prev.data?.hProperties,
           id: `^${id}`,
         },
       };
       parent.children.splice(index, 1);
-      return ["skip", index] as never;
+      return [SKIP, index];
     }
     p.data = { ...p.data, hProperties: { id: `^${id}` } };
     return undefined;
   });
-  // 4. Text: wikilinks, embeds, tags, highlights. Markdown links and images.
+}
+
+// 4. Text: wikilinks, embeds, tags, highlights. Markdown links and images.
+function transformInline(tree: Root, ctx: RenderCtx): void {
   visit(tree, (node, index, parent) => {
-    if (!parent || typeof index !== "number") return undefined;
-    if (node.type === "text") {
-      if (parent.type === "link" || parent.type === "linkReference")
-        return undefined;
-      const toks = tokenize(node.value);
-      if (toks.length === 1 && toks[0]!.t === "text") return undefined;
-      const out: PhrasingContent[] = [];
-      for (const tok of toks) {
-        if (tok.t === "text") out.push(text(tok.v));
-        else if (tok.t === "hl")
-          out.push({
-            type: "emphasis",
-            children: [text(tok.v)],
-            data: { hName: "mark" },
-          });
-        else if (tok.t === "tag")
-          out.push({
-            type: "link",
-            url: `/tags/${slugTag(tok.v)}`,
-            children: [text(`#${tok.v}`)],
-            data: { hProperties: { className: ["tag"] } },
-          });
-        else if (tok.embed)
-          out.push(
-            html(
-              embedFor(ctx, tok.target, tok.anchor, tok.label),
-            ) as PhrasingContent,
-          );
-        else out.push(wikilink(ctx, tok.target, tok.anchor, tok.label));
-      }
-      (parent.children as PhrasingContent[]).splice(index, 1, ...out);
-      return ["skip", index + out.length] as never;
-    }
-    if (node.type === "link") {
-      const url = node.url;
-      if (/^javascript:|^data:|^vbscript:/i.test(url.trim())) {
-        node.url = "";
-        return undefined;
-      }
-      if (/^[a-z][a-z0-9+.-]*:/i.test(url) || url.startsWith("//")) {
-        node.data = {
-          ...node.data,
-          hProperties: {
-            className: ["external"],
-            rel: ["noopener", "noreferrer", "nofollow"],
-            target: "_blank",
-          },
-        };
-        return undefined;
-      }
-      if (url.startsWith("#") || url === "") return undefined;
-      const hash = url.indexOf("#");
-      const target = safeDecode(hash === -1 ? url : url.slice(0, hash));
-      const anchor = hash === -1 ? "" : safeDecode(url.slice(hash + 1));
-      const res = ctx.vault.resolve(target, ctx.note.path, true);
-      if (res.kind === "note" && res.note)
-        node.url =
-          urlOf(res.note.slug) + (anchor ? `#${anchorId(anchor)}` : "");
-      else if (res.kind === "asset" && res.asset)
-        node.url = assetUrl(res.asset.slug) + (anchor ? `#${anchor}` : "");
-      else {
-        const label = node.children;
-        (parent.children as PhrasingContent[]).splice(index, 1, {
-          type: "emphasis",
-          children: label,
-          data: {
-            hName: "span",
-            hProperties: {
-              className: ["unresolved"],
-              title: "Not created yet",
-            },
-          },
-        });
-        return ["skip", index + 1] as never;
-      }
-      return undefined;
-    }
-    if (node.type === "image") {
-      const url = node.url;
-      if (/^[a-z][a-z0-9+.-]*:/i.test(url) || url.startsWith("//")) {
-        if (!/^https?:/i.test(url)) node.url = "";
-        node.data = {
-          ...node.data,
-          hProperties: { loading: "lazy", referrerpolicy: "no-referrer" },
-        };
-        return undefined;
-      }
-      const hash = url.indexOf("#");
-      const target = safeDecode(hash === -1 ? url : url.slice(0, hash));
-      const res = ctx.vault.resolve(target, ctx.note.path, true);
-      if (res.kind === "asset" && res.asset) {
-        const out = html(embedFor(ctx, target, "", "", true, node.alt ?? ""));
-        (parent.children as PhrasingContent[]).splice(
-          index,
-          1,
-          out as PhrasingContent,
-        );
-        return ["skip", index + 1] as never;
-      }
-      if (res.kind === "note") {
-        (parent.children as PhrasingContent[]).splice(
-          index,
-          1,
-          html(embedFor(ctx, target, "", "", true)) as PhrasingContent,
-        );
-        return ["skip", index + 1] as never;
-      }
-      return undefined;
-    }
+    if (parent === undefined || index === undefined) return undefined;
+    if (node.type === "text") return inlineText(node, index, parent, ctx);
+    if (node.type === "link") return inlineLink(node, index, parent, ctx);
+    if (node.type === "image") return inlineImage(node, index, parent, ctx);
     return undefined;
   });
-  // 5. A paragraph that holds only an embed is the embed: no empty <p> around the block.
+}
+
+type InlineParent = { children: RootContent[] };
+
+function inlineText(
+  node: Text,
+  index: number,
+  parent: InlineParent & { type: string },
+  ctx: RenderCtx,
+): [typeof SKIP, number] | undefined {
+  if (parent.type === "link" || parent.type === "linkReference")
+    return undefined;
+  const toks = tokenize(node.value);
+  if (toks.length === 1 && toks[0]?.t === "text") return undefined;
+  const out: PhrasingContent[] = [];
+  for (const tok of toks) {
+    if (tok.t === "text") out.push(text(tok.v));
+    else if (tok.t === "hl")
+      out.push({
+        type: "emphasis",
+        children: [text(tok.v)],
+        data: { hName: "mark" },
+      });
+    else if (tok.t === "tag")
+      out.push({
+        type: "link",
+        url: `/tags/${slugTag(tok.v)}`,
+        children: [text(`#${tok.v}`)],
+        data: { hProperties: { className: ["tag"] } },
+      });
+    else if (tok.embed)
+      out.push(html(embedFor(ctx, tok.target, tok.anchor, tok.label)));
+    else out.push(wikilink(ctx, tok.target, tok.anchor, tok.label));
+  }
+  parent.children.splice(index, 1, ...out);
+  return [SKIP, index + out.length];
+}
+
+function inlineLink(
+  node: Link,
+  index: number,
+  parent: InlineParent,
+  ctx: RenderCtx,
+): [typeof SKIP, number] | undefined {
+  const url = node.url;
+  if (/^javascript:|^data:|^vbscript:/i.test(url.trim())) {
+    node.url = "";
+    return undefined;
+  }
+  if (/^[a-z][a-z0-9+.-]*:/i.test(url) || url.startsWith("//")) {
+    node.data = {
+      ...node.data,
+      hProperties: {
+        className: ["external"],
+        rel: ["noopener", "noreferrer", "nofollow"],
+        target: "_blank",
+      },
+    };
+    return undefined;
+  }
+  if (url.startsWith("#") || url === "") return undefined;
+  const hash = url.indexOf("#");
+  const target = safeDecode(hash === -1 ? url : url.slice(0, hash));
+  const anchor = hash === -1 ? "" : safeDecode(url.slice(hash + 1));
+  const res = ctx.vault.resolve(target, ctx.note.path, true);
+  if (res.kind === "note" && res.note !== undefined)
+    node.url =
+      urlOf(res.note.slug) + (anchor !== "" ? `#${anchorId(anchor)}` : "");
+  else if (res.kind === "asset" && res.asset !== undefined)
+    node.url = assetUrl(res.asset.slug) + (anchor !== "" ? `#${anchor}` : "");
+  else {
+    parent.children.splice(index, 1, {
+      type: "emphasis",
+      children: node.children,
+      data: {
+        hName: "span",
+        hProperties: {
+          className: ["unresolved"],
+          title: "Not created yet",
+        },
+      },
+    });
+    return [SKIP, index + 1];
+  }
+  return undefined;
+}
+
+function inlineImage(
+  node: Image,
+  index: number,
+  parent: InlineParent,
+  ctx: RenderCtx,
+): [typeof SKIP, number] | undefined {
+  const url = node.url;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(url) || url.startsWith("//")) {
+    if (!/^https?:/i.test(url)) node.url = "";
+    node.data = {
+      ...node.data,
+      hProperties: { loading: "lazy", referrerpolicy: "no-referrer" },
+    };
+    return undefined;
+  }
+  const hash = url.indexOf("#");
+  const target = safeDecode(hash === -1 ? url : url.slice(0, hash));
+  const res = ctx.vault.resolve(target, ctx.note.path, true);
+  if (res.kind === "asset" && res.asset !== undefined) {
+    parent.children.splice(
+      index,
+      1,
+      html(embedFor(ctx, target, "", "", true, node.alt ?? "")),
+    );
+    return [SKIP, index + 1];
+  }
+  if (res.kind === "note") {
+    parent.children.splice(index, 1, html(embedFor(ctx, target, "", "", true)));
+    return [SKIP, index + 1];
+  }
+  return undefined;
+}
+
+// 5. A paragraph that holds only an embed is the embed: no empty <p> around the block.
+const isBlockEmbed = (k: RootContent): boolean =>
+  k.type === "html" && /^<(div class="embed"|iframe|audio|video)/.test(k.value);
+
+function transformEmbedParagraphs(tree: Root): void {
   visit(tree, "paragraph", (p: Paragraph, index, parent) => {
-    if (!parent || typeof index !== "number") return undefined;
-    const kids = p.children as RootContent[];
-    const isBlockEmbed = (k: RootContent) =>
-      k.type === "html" &&
-      /^<(div class="embed"|iframe|audio|video)/.test((k as Html).value);
-    const meaningful = kids.filter(
+    if (parent === undefined || index === undefined) return undefined;
+    const meaningful: RootContent[] = p.children.filter(
       (k) => !(k.type === "text" && k.value.trim() === ""),
     );
     if (meaningful.length > 0 && meaningful.every(isBlockEmbed)) {
-      parent.children.splice(index, 1, ...(meaningful as never[]));
-      return ["skip", index + meaningful.length] as never;
+      parent.children.splice(index, 1, ...meaningful);
+      return [SKIP, index + meaningful.length];
     }
     return undefined;
   });
