@@ -1,7 +1,7 @@
 // Reads the synced vault into an in-memory index: notes (title, aliases, tags, headings, links),
 // assets, the link resolver, backlinks, folders and tags. One note is re-read when it changes.
 import { createHash } from "node:crypto";
-import type { Stats,FSWatcher } from "node:fs";
+import type { Stats, FSWatcher } from "node:fs";
 import {
   existsSync,
   mkdirSync,

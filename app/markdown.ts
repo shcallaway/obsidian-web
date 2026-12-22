@@ -41,7 +41,7 @@ import {
   stripComments,
   tokenize,
 } from "./obsidian.ts";
-import { urlOf,splitFrontmatter } from "./vault.ts";
+import { urlOf, splitFrontmatter } from "./vault.ts";
 import type { Note, Vault } from "./vault.ts";
 
 export interface RenderCtx {
@@ -516,8 +516,7 @@ function transform(tree: Root, ctx: RenderCtx): void {
       prev.data = {
         ...prev.data,
         hProperties: {
-          ...(prev.data as { hProperties?: object } | undefined)
-            ?.hProperties,
+          ...(prev.data as { hProperties?: object } | undefined)?.hProperties,
           id: `^${id}`,
         },
       };
