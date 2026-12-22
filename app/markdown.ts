@@ -555,11 +555,7 @@ function safeDecode(s: string): string {
   }
 }
 
-function renderMarkdown(
-  vault: Vault,
-  note: Note,
-  src: string,
-): Rendered {
+function renderMarkdown(vault: Vault, note: Note, src: string): Rendered {
   const { body } = splitFrontmatter(src);
   const ctx: RenderCtx = {
     vault,

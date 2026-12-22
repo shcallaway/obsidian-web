@@ -4,7 +4,7 @@
 
 import { z } from "zod";
 
-export interface Passage {
+interface Passage {
   path: string;
   title: string;
   snippet: string;

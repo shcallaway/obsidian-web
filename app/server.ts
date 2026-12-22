@@ -3,6 +3,7 @@
 // file watcher has re-read the note. Logs carry counts and timings only, never note paths or titles.
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -36,7 +37,6 @@ import { Vault } from "./vault.ts";
 import type { FolderNode } from "./vault.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const ROOT = resolve(HERE, "..");
 const DATA = process.env.DATA_DIR ?? "/data";
 const VAULT_DIR = process.env.VAULT_DIR ?? `${DATA}/vault`;
 const STATE_DIR = process.env.STATE_DIR ?? `${DATA}/state`;
@@ -61,12 +61,20 @@ function loadStatic() {
     h.update(k).update(f.body);
   process.env.ASSET_VERSION = h.digest("hex").slice(0, 10);
 }
-const FONT_DIRS: Record<string, string> = {
-  "inter-latin-wght-normal.woff2": "@fontsource-variable/inter/files",
-  "inter-latin-ext-wght-normal.woff2": "@fontsource-variable/inter/files",
-  "jetbrains-mono-latin-400-normal.woff2": "@fontsource/jetbrains-mono/files",
-  "jetbrains-mono-latin-500-normal.woff2": "@fontsource/jetbrains-mono/files",
+const require = createRequire(import.meta.url);
+const FONT_FILES: Record<string, string> = {
+  "inter-latin-wght-normal.woff2":
+    require.resolve("@fontsource-variable/inter/files/inter-latin-wght-normal.woff2"),
+  "inter-latin-ext-wght-normal.woff2":
+    require.resolve("@fontsource-variable/inter/files/inter-latin-ext-wght-normal.woff2"),
+  "jetbrains-mono-latin-400-normal.woff2":
+    require.resolve("@fontsource/jetbrains-mono/files/jetbrains-mono-latin-400-normal.woff2"),
+  "jetbrains-mono-latin-500-normal.woff2":
+    require.resolve("@fontsource/jetbrains-mono/files/jetbrains-mono-latin-500-normal.woff2"),
 };
+const MERMAID_DIST = dirname(
+  require.resolve("mermaid/dist/mermaid.esm.min.mjs"),
+);
 
 const vault = new Vault(VAULT_DIR, STATE_DIR);
 let watchMode: "watching" | "unavailable" | "off" = "off";
@@ -231,17 +239,15 @@ app.get("/broken-links.json", (c) => {
 // ---- assets of the app ----
 app.get("/_/fonts/:name", (c) => {
   const name = c.req.param("name");
-  const dir = FONT_DIRS[name];
-  if (dir === undefined) return c.notFound();
-  const file = join(ROOT, "node_modules", dir, name);
-  if (!existsSync(file)) return c.notFound();
+  const file = FONT_FILES[name];
+  if (file === undefined || !existsSync(file)) return c.notFound();
   c.header("Cache-Control", "public, max-age=31536000, immutable");
   c.header("Content-Type", "font/woff2");
   return c.body(new Uint8Array(readFileSync(file)));
 });
 app.get("/_/mermaid/*", (c) => {
   const rel = c.req.path.slice("/_/mermaid/".length);
-  const base = join(ROOT, "node_modules/mermaid/dist");
+  const base = MERMAID_DIST;
   const file = resolve(base, rel);
   if (
     !file.startsWith(`${base}/`) ||
