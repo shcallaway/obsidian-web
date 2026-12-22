@@ -1,6 +1,5 @@
 // Reads the synced vault into an in-memory index: notes (title, aliases, tags, headings, links),
 // assets, the link resolver, backlinks, folders and tags. One note is re-read when it changes.
-import { createHash } from "node:crypto";
 import type { Stats, FSWatcher } from "node:fs";
 import {
   existsSync,
@@ -12,263 +11,18 @@ import {
   writeFileSync,
   watch,
 } from "node:fs";
-import { basename, dirname, join, posix } from "node:path";
+import type { Dirent } from "node:fs";
+import { dirname, join, posix } from "node:path";
 
-import {
-  slugHeading,
-  slugTag,
-  slugifyFilePath as slugify,
-  simplifySlug,
-} from "@quartz-community/utils";
-import type { FilePath } from "@quartz-community/utils";
-import type { Root } from "mdast";
-import { toString as mdText } from "mdast-util-to-string";
-import remarkGfm from "remark-gfm";
-import remarkParse from "remark-parse";
-import { unified } from "unified";
-import { visit } from "unist-util-visit";
-import { parse as yamlParse } from "yaml";
+import { isRecord } from "./guards.ts";
+import { extOf } from "./obsidian.ts";
+import { PARSER_VERSION, Snapshot, fileSlug, parseNote } from "./vault-parse.ts";
+import type { Asset, LinkRef, Note } from "./vault-parse.ts";
 
-import { BLOCK_ID_RE, extOf, stripComments, tokenize } from "./obsidian.ts";
-
-export interface Heading {
-  depth: number;
-  text: string;
-  id: string;
-}
-export interface LinkRef {
-  target: string; // raw target (no anchor, no label)
-  anchor: string;
-  embed: boolean;
-  md?: boolean; // markdown-style link
-}
-export interface Note {
-  path: string; // vault-relative, with .md
-  slug: string; // Quartz full slug (no extension)
-  title: string;
-  aliases: string[];
-  tags: string[]; // normalised, without '#'
-  props: Record<string, unknown>;
-  headings: Heading[];
-  blocks: string[];
-  links: LinkRef[];
-  mtimeMs: number;
-  size: number;
-  created: number | null;
-  modified: number | null;
-  type: string;
-  status: string;
-}
-export interface Asset {
-  path: string;
-  slug: string; // with extension
-  mtimeMs: number;
-  size: number;
-}
 export interface Resolved {
   kind: "note" | "asset" | "none";
-  note?: Note;
-  asset?: Asset;
-}
-
-// The cached index is only valid for the code that wrote it: any change to the parser invalidates it.
-const PARSER_VERSION = createHash("sha1")
-  .update(readFileSync(new URL(import.meta.url)))
-  .update(readFileSync(new URL("./obsidian.ts", import.meta.url)))
-  .digest("hex")
-  .slice(0, 12);
-export const fileSlug = (p: string): string => slugify(p as FilePath);
-export const urlOf = (slug: string): string => {
-  const simple = simplifySlug(slug);
-  return simple === "/"
-    ? "/"
-    : `/${simple.split("/").map(encodeURIComponent).join("/")}`;
-};
-
-const parser = unified().use(remarkParse).use(remarkGfm);
-
-export function splitFrontmatter(src: string): {
-  fm: Record<string, unknown>;
-  body: string;
-  bad: boolean;
-} {
-  if (!src.startsWith("---")) return { fm: {}, body: src, bad: false };
-  const m =
-    /^---[ \t]*\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(src);
-  if (!m) return { fm: {}, body: src, bad: false };
-  const body = src.slice(m[0].length);
-  try {
-    const parsed = yamlParse(m[1]!, { strict: false, schema: "core" });
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed))
-      return { fm: parsed as Record<string, unknown>, body, bad: false };
-    return { fm: {}, body, bad: false };
-  } catch {
-    return { fm: {}, body, bad: true };
-  }
-}
-
-export const hashPath = (p: string): string =>
-  createHash("sha256").update(p).digest("hex").slice(0, 10);
-
-function toStringList(v: unknown): string[] {
-  if (v == null) return [];
-  if (Array.isArray(v)) return v.flatMap(toStringList);
-  if (typeof v === "string")
-    return v
-      .split(/[,\n]/)
-      .map((s) => s.trim())
-      .filter(Boolean);
-  return [String(v)];
-}
-export function normTag(t: string): string {
-  return t.replace(/^#/, "").replace(/\/+$/, "").trim();
-}
-function parseDate(v: unknown): number | null {
-  if (v instanceof Date) {
-    const t = v.getTime();
-    if (Number.isNaN(t)) return null;
-    return t % 86_400_000 === 0 ? t + 20 * 3_600_000 : t; // a bare date (midnight UTC) is a calendar day
-  }
-  if (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v.trim())) {
-    // A date without a time is a calendar day: pin it to the afternoon UTC so it shows as that day in the US.
-    const [y, m, d] = v.trim().split("-").map(Number);
-    return Date.UTC(y!, m! - 1, d!, 20, 0, 0);
-  }
-  if (typeof v === "string" || typeof v === "number") {
-    const t = new Date(v as string).getTime();
-    return Number.isNaN(t) ? null : t;
-  }
-  return null;
-}
-
-export function parseNote(
-  path: string,
-  src: string,
-  mtimeMs: number,
-  size: number,
-): Note {
-  const { fm, body } = splitFrontmatter(src);
-  const tree = parser.parse(stripComments(body)) as Root;
-  const links: LinkRef[] = [];
-  const tags = new Set<string>();
-  const headings: Heading[] = [];
-  const blocks: string[] = [];
-  const idCount = new Map<string, number>();
-  const pushLink = (
-    target: string,
-    anchor: string,
-    embed: boolean,
-    md = false,
-  ) => links.push({ target, anchor, embed, md });
-  const scanText = (text: string) => {
-    for (const tok of tokenize(text)) {
-      if (tok.t === "link") pushLink(tok.target, tok.anchor, tok.embed);
-      else if (tok.t === "tag") tags.add(tok.v);
-    }
-  };
-  visit(tree, (node, _i, parent) => {
-    if (node.type === "heading") {
-      const text = mdText(node);
-      const base = slugHeading(text);
-      const n = idCount.get(base) ?? 0;
-      idCount.set(base, n + 1);
-      headings.push({
-        depth: node.depth,
-        text,
-        id: n === 0 ? base : `${base}-${n}`,
-      });
-    } else if (node.type === "text") {
-      if (parent?.type !== "link") scanText(node.value); // `[#tag]` parses as a link reference, and is still a tag
-      const m = BLOCK_ID_RE.exec(node.value);
-      if (
-        m &&
-        parent &&
-        (parent.type === "paragraph" || parent.type === "tableCell")
-      ) {
-        const last = parent.children[parent.children.length - 1];
-        if (last === node) blocks.push(m[1]!.toLowerCase());
-      }
-    } else if (node.type === "link") {
-      const url = node.url;
-      if (
-        url &&
-        !/^[a-z][a-z0-9+.-]*:/i.test(url) &&
-        !url.startsWith("#") &&
-        !url.startsWith("//")
-      ) {
-        const hash = url.indexOf("#");
-        const target = hash === -1 ? url : url.slice(0, hash);
-        pushLink(
-          safeDecode(target),
-          hash === -1 ? "" : safeDecode(url.slice(hash + 1)),
-          false,
-          true,
-        );
-      }
-    } else if (node.type === "image") {
-      const url = node.url;
-      if (url && !/^[a-z][a-z0-9+.-]*:/i.test(url) && !url.startsWith("//"))
-        pushLink(safeDecode(url), "", true, true);
-    }
-  });
-  // Wikilinks in properties (`related: "[[Other]]"`) are links and backlinks in Obsidian too.
-  const fmRaw =
-    /^---[ \t]*\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(
-      src,
-    )?.[1];
-  if (fmRaw?.includes("[["))
-    for (const tok of tokenize(fmRaw))
-      if (tok.t === "link" && !tok.embed)
-        pushLink(tok.target, tok.anchor, false);
-  // Frontmatter tags: list or string.
-  for (const t of toStringList(fm.tags ?? fm.tag))
-    if (normTag(t)) tags.add(normTag(t));
-  const base = basename(path, ".md");
-  let fallback = base;
-  if (base.toLowerCase() === "index") {
-    // A folder note reads as its first heading, else its folder's name.
-    fallback =
-      headings.find((h) => h.depth === 1)?.text ||
-      (path.includes("/") ? basename(dirname(path)) : "Home");
-  }
-  const title =
-    typeof fm.title === "string" && fm.title.trim()
-      ? fm.title.trim()
-      : fallback;
-  const created = parseDate(fm.created ?? fm.date ?? fm["date created"]);
-  const modified = parseDate(fm.modified ?? fm.updated ?? fm["date modified"]);
-  const type =
-    typeof fm.type === "string"
-      ? fm.type
-      : Array.isArray(fm.type)
-        ? String(fm.type[0] ?? "")
-        : "";
-  const status = typeof fm.status === "string" ? fm.status : "";
-  return {
-    path,
-    slug: fileSlug(path),
-    title,
-    aliases: toStringList(fm.aliases ?? fm.alias),
-    tags: [...tags],
-    props: fm,
-    headings,
-    blocks,
-    links,
-    mtimeMs,
-    size,
-    created,
-    modified,
-    type,
-    status,
-  };
-}
-
-function safeDecode(s: string): string {
-  try {
-    return decodeURIComponent(s);
-  } catch {
-    return s;
-  }
+  note?: Note | undefined;
+  asset?: Asset | undefined;
 }
 
 export interface FolderNode {
@@ -293,11 +47,11 @@ export class Vault {
   bySlug = new Map<string, Note>();
   assetBySlug = new Map<string, Asset>();
   aliasToSlug = new Map<string, string>();
-  private byPathLower = new Map<string, Note>(); // path without ext, lowercase
-  private bySuffix = new Map<string, Note[]>();
-  private byBase = new Map<string, Note[]>();
-  private assetByPathLower = new Map<string, Asset>();
-  private assetByBase = new Map<string, Asset[]>();
+  private readonly byPathLower = new Map<string, Note>(); // path without ext, lowercase
+  private readonly bySuffix = new Map<string, Note[]>();
+  private readonly byBase = new Map<string, Note[]>();
+  private readonly assetByPathLower = new Map<string, Asset>();
+  private readonly assetByBase = new Map<string, Asset[]>();
   backlinks = new Map<string, Set<string>>(); // target note path -> source note paths
   resolvedLinks = new Map<string, Array<{ ref: LinkRef; to: Resolved }>>();
   unresolved: Array<{ from: string; target: string }> = [];
@@ -310,17 +64,20 @@ export class Vault {
   lastScanAt = 0;
   lastChangeAt = 0;
   parseErrors = 0;
-  private listeners = new Set<(e: VaultEvent) => void>();
+  private readonly listeners = new Set<(e: VaultEvent) => void>();
   private watcher: FSWatcher | null = null;
-  private dirty = new Set<string>();
+  private readonly dirty = new Set<string>();
   private dirtyTimer: NodeJS.Timeout | null = null;
   private fullDirty = false;
-  private snapshotFile: string | null;
-  private cache = new Map<string, { m: number; s: number; note: Note }>();
+  private readonly snapshotFile: string | null;
+  private readonly cache = new Map<string, { m: number; s: number; note: Note }>();
 
   constructor(root: string, stateDir: string | null) {
     this.root = root;
-    this.snapshotFile = stateDir ? join(stateDir, "vv-index.json") : null;
+    this.snapshotFile =
+      stateDir !== null && stateDir !== ""
+        ? join(stateDir, "vv-index.json")
+        : null;
   }
 
   onChange(fn: (e: VaultEvent) => void): () => void {
@@ -329,18 +86,18 @@ export class Vault {
   }
 
   private loadSnapshot() {
-    if (!this.snapshotFile || !existsSync(this.snapshotFile)) return;
+    if (this.snapshotFile === null || !existsSync(this.snapshotFile)) return;
     try {
-      const raw = JSON.parse(readFileSync(this.snapshotFile, "utf8"));
-      if (raw.v !== PARSER_VERSION) return;
-      for (const e of raw.notes as Array<{ m: number; s: number; note: Note }>)
-        this.cache.set(e.note.path, e);
+      const raw: unknown = JSON.parse(readFileSync(this.snapshotFile, "utf8"));
+      if (!isRecord(raw) || raw.v !== PARSER_VERSION) return;
+      const parsed = Snapshot.parse(raw);
+      for (const e of parsed.notes) this.cache.set(e.note.path, e);
     } catch {
       // A bad snapshot only costs a full read.
     }
   }
   private saveSnapshot() {
-    if (!this.snapshotFile) return;
+    if (this.snapshotFile === null) return;
     try {
       mkdirSync(dirname(this.snapshotFile), { recursive: true });
       const notes = [...this.notes.values()].map((note) => ({
@@ -360,7 +117,7 @@ export class Vault {
   private listFiles(): Map<string, { m: number; s: number }> {
     const out = new Map<string, { m: number; s: number }>();
     const walk = (rel: string) => {
-      let entries: import("node:fs").Dirent[];
+      let entries: Dirent[];
       try {
         entries = readdirSync(join(this.root, rel), { withFileTypes: true });
       } catch {
@@ -402,8 +159,10 @@ export class Vault {
         } else {
           nextNotes.set(path, this.readNote(path, st.m, st.s));
           changed++;
-          if (opts.yieldEvery && ++n % opts.yieldEvery === 0)
-            await new Promise((r) => setImmediate(r));
+          if (opts.yieldEvery !== undefined && ++n % opts.yieldEvery === 0)
+            await new Promise<void>((resolve) => {
+              setImmediate(resolve);
+            });
         }
       } else {
         const ext = extOf(path);
@@ -507,16 +266,18 @@ export class Vault {
         this.root,
         { recursive: true, persistent: false },
         (_ev, filename) => {
-          if (!filename) this.fullDirty = true;
+          if (filename === null) this.fullDirty = true;
           else this.dirty.add(String(filename).split("\\").join("/"));
-          if (this.dirtyTimer) return;
+          if (this.dirtyTimer !== null) return;
           this.dirtyTimer = setTimeout(() => {
             this.dirtyTimer = null;
             const paths = [...this.dirty];
             this.dirty.clear();
             if (this.fullDirty) {
               this.fullDirty = false;
-              void this.scan();
+              this.scan().catch((err: unknown) => {
+                console.error("vault rescan failed", err);
+              });
             } else {
               this.applyPaths(paths);
             }
@@ -832,4 +593,3 @@ function overlap(a: string, b: string): number {
   return B.length ? hit / Math.max(A.size, B.length) : 0;
 }
 
-export { slugTag };

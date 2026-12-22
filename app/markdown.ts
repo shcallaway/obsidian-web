@@ -41,8 +41,9 @@ import {
   stripComments,
   tokenize,
 } from "./obsidian.ts";
-import { urlOf, splitFrontmatter } from "./vault.ts";
-import type { Note, Vault } from "./vault.ts";
+import type { Vault } from "./vault.ts";
+import { urlOf, splitFrontmatter } from "./vault-parse.ts";
+import type { Note } from "./vault-parse.ts";
 
 export interface RenderCtx {
   vault: Vault;
