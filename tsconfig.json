@@ -5,7 +5,8 @@
     "moduleResolution": "NodeNext",
     "noEmit": true,
     "allowImportingTsExtensions": true,
-    "erasableSyntaxOnly": true
+    "erasableSyntaxOnly": true,
+    "allowJs": true
   },
-  "include": ["app/**/*.ts"]
+  "include": ["app/**/*.ts", "scripts/*.mjs", "server/*.mjs"]
 }
