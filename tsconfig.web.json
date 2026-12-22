@@ -1,0 +1,10 @@
+{
+  "extends": "@shcallaway/lint/tsconfig/web.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "allowJs": true,
+    "checkJs": true,
+    "types": []
+  },
+  "include": ["app/static/*.js"]
+}
