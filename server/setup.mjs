@@ -14,9 +14,8 @@ import { z } from "zod";
 const DATA = process.env.DATA_DIR ?? "/data";
 const VAULT_DIR = process.env.VAULT_DIR ?? `${DATA}/vault`;
 const STATE = `${DATA}/state`;
-const OB =
-  process.env.OB_BIN ??
-  createRequire(import.meta.url).resolve("obsidian-headless");
+const require = createRequire(import.meta.url);
+const OB = process.env.OB_BIN ?? require.resolve("obsidian-headless");
 const VAULT_NAME = process.env.VAULT_NAME ?? "";
 const VAULT_PASSWORD = process.env.VAULT_PASSWORD ?? "";
 const EXCLUDED = process.env.SYNC_EXCLUDED_FOLDERS ?? "";
