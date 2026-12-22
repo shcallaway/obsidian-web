@@ -2,6 +2,8 @@
 // network). The token comes from a Railway variable reference and is used for this one call only:
 // it never reaches a page, a log line or an error message.
 
+import { z } from "zod";
+
 export interface Passage {
   path: string;
   title: string;
@@ -27,6 +29,44 @@ export interface PassageResult {
 const URL_BASE = () => process.env.VAULT_CORTEX_URL ?? "";
 const TOKEN = () => process.env.VAULT_CORTEX_TOKEN ?? "";
 
+const RpcMessage = z.object({
+  id: z.unknown().optional(),
+  result: z
+    .object({
+      isError: z.boolean().optional(),
+      content: z.array(z.object({ text: z.string().optional() })).optional(),
+    })
+    .optional(),
+  error: z.unknown().optional(),
+});
+type RpcMessage = z.infer<typeof RpcMessage>;
+
+const RawPassage = z.object({
+  path: z.unknown().optional(),
+  title: z.unknown().optional(),
+  snippet: z.unknown().optional(),
+  score: z.unknown().optional(),
+  tags: z.unknown().optional(),
+  type: z.unknown().optional(),
+  modified: z.string().optional(),
+});
+const SearchPayload = z.object({
+  results: z.array(RawPassage).optional(),
+  search_mode: z.unknown().optional(),
+});
+
+class StaleSession extends Error {
+  constructor() {
+    super("session");
+  }
+}
+
+const nonEmpty = (v: string | undefined): v is string =>
+  v !== undefined && v !== "";
+
+const textOf = (v: unknown): string =>
+  typeof v === "string" || typeof v === "number" ? String(v) : "";
+
 let session: { id: string | null; at: number } | null = null;
 let initializing: Promise<void> | null = null;
 
@@ -37,38 +77,43 @@ async function rpc(
   body: unknown,
   withSession = true,
   signal?: AbortSignal,
-): Promise<{ json: any; headers: Headers }> {
+): Promise<{ json: RpcMessage | null; headers: Headers }> {
   const headers: Record<string, string> = {
     "content-type": "application/json",
     accept: "application/json, text/event-stream",
     authorization: `Bearer ${TOKEN()}`,
   };
-  if (withSession && session?.id) headers["mcp-session-id"] = session.id;
+  if (withSession && session?.id !== undefined && session.id !== null)
+    headers["mcp-session-id"] = session.id;
   const res = await fetch(new URL("/mcp", URL_BASE()), {
     method: "POST",
     headers,
     body: JSON.stringify(body),
-    signal,
+    ...(signal ? { signal } : {}),
   });
-  if (res.status === 404 || res.status === 400)
-    throw Object.assign(new Error("session"), { stale: true });
+  if (res.status === 404 || res.status === 400) throw new StaleSession();
   if (!res.ok) throw new Error(`vault-cortex HTTP ${res.status}`);
   const text = await res.text();
   const ct = res.headers.get("content-type") ?? "";
-  let json: any = null;
+  let json: RpcMessage | null = null;
   if (ct.includes("text/event-stream")) {
     for (const line of text.split("\n")) {
       if (line.startsWith("data:")) {
         try {
-          const j = JSON.parse(line.slice(5).trim());
-          if (j.id !== undefined || j.result || j.error) json = j;
+          const j = RpcMessage.parse(JSON.parse(line.slice(5).trim()));
+          if (
+            j.id !== undefined ||
+            j.result !== undefined ||
+            j.error !== undefined
+          )
+            json = j;
         } catch {
           // keep scanning
         }
       }
     }
   } else if (text) {
-    json = JSON.parse(text);
+    json = RpcMessage.parse(JSON.parse(text));
   }
   return { json, headers: res.headers };
 }
@@ -88,7 +133,8 @@ async function initialize(): Promise<void> {
     },
     false,
   );
-  if (json?.error) throw new Error("vault-cortex initialize failed");
+  if (json?.error !== undefined)
+    throw new Error("vault-cortex initialize failed");
   session = { id: headers.get("mcp-session-id"), at: Date.now() };
   await rpc({ jsonrpc: "2.0", method: "notifications/initialized" }).catch(
     () => undefined,
@@ -117,10 +163,12 @@ export async function passageSearch(
       error: "Full-text search is not configured.",
     };
   const f: Record<string, unknown> = {};
-  if (filters.folder) f.folder = filters.folder;
-  if (filters.tags?.length) f.tags = filters.tags;
-  if (filters.type) f.type = filters.type;
-  if (filters.modifiedAfter) f.modified = { after: filters.modifiedAfter };
+  if (nonEmpty(filters.folder)) f.folder = filters.folder;
+  if (filters.tags !== undefined && filters.tags.length > 0)
+    f.tags = filters.tags;
+  if (nonEmpty(filters.type)) f.type = filters.type;
+  if (nonEmpty(filters.modifiedAfter))
+    f.modified = { after: filters.modifiedAfter };
   const args = {
     query,
     limit,
@@ -130,7 +178,9 @@ export async function passageSearch(
     try {
       await ensureSession();
       const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 8000);
+      const timer = setTimeout(() => {
+        ctrl.abort();
+      }, 8000);
       const { json } = await rpc(
         {
           jsonrpc: "2.0",
@@ -140,29 +190,30 @@ export async function passageSearch(
         },
         true,
         ctrl.signal,
-      ).finally(() => clearTimeout(timer));
-      if (json?.error) throw new Error("vault-cortex error");
-      const textOut: string = json?.result?.content?.[0]?.text ?? "";
-      if (json?.result?.isError)
+      ).finally(() => {
+        clearTimeout(timer);
+      });
+      if (json?.error !== undefined) throw new Error("vault-cortex error");
+      const textOut = json?.result?.content?.[0]?.text ?? "";
+      if (json?.result?.isError === true)
         throw new Error("vault-cortex rejected the search");
-      const parsed = JSON.parse(textOut);
-      const results: Passage[] = (parsed.results ?? []).map((r: any) => ({
-        path: String(r.path ?? ""),
-        title: String(r.title ?? ""),
-        snippet: String(r.snippet ?? ""),
+      const parsed = SearchPayload.parse(JSON.parse(textOut));
+      const results: Passage[] = (parsed.results ?? []).map((r) => ({
+        path: textOf(r.path),
+        title: textOf(r.title),
+        snippet: textOf(r.snippet),
         score: Number(r.score ?? 0),
-        tags: Array.isArray(r.tags) ? r.tags : [],
-        type: r.type ?? null,
-        modified: r.modified,
+        tags: Array.isArray(r.tags) ? r.tags.map(textOf) : [],
+        type: typeof r.type === "string" ? r.type : null,
+        ...(r.modified === undefined ? {} : { modified: r.modified }),
       }));
       return {
         results,
-        mode: String(parsed.search_mode ?? ""),
+        mode: textOf(parsed.search_mode),
         ms: Math.round(performance.now() - t0),
       };
     } catch (e) {
-      const stale = (e as { stale?: boolean }).stale;
-      if (stale && attempt === 0) {
+      if (e instanceof StaleSession && attempt === 0) {
         session = null;
         continue;
       }
