@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { slugTag } from "@quartz-community/utils";
 import { Hono } from "hono";
+import { except } from "hono/combine";
 import { compress } from "hono/compress";
 import { streamSSE } from "hono/streaming";
 
@@ -170,10 +171,7 @@ app.use("*", async (c, next) => {
       });
   }
 });
-app.use("*", async (c, next) => {
-  if (c.req.path === "/_/events") return next();
-  return compress()(c, next);
-});
+app.use("*", except("/_/events", compress()));
 
 app.get("/livez", (c) => c.text("ok\n"));
 app.get("/health", (c) =>
@@ -415,7 +413,7 @@ app.get("*", (c) => {
     if (asset)
       return serveAsset(c, vault.root, asset.path, asset.mtimeMs, asset.size);
     const alias = vault.aliasToSlug.get(p) ?? vault.aliasToSlug.get(lower);
-    if (alias) {
+    if (alias !== undefined) {
       const target = vault.bySlug.get(alias);
       if (target) return c.redirect(urlOf(target.slug), 302);
     }
