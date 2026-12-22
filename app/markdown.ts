@@ -5,7 +5,6 @@ import { join } from "node:path";
 // pdf, audio, video), callouts, inline tags, highlights, block ids, hidden comments. Raw HTML in a
 // note is sanitised; everything this module generates is trusted markup.
 import { slugHeading, slugTag } from "@quartz-community/utils";
-import type { Root as HRoot } from "hast";
 import type {
   Blockquote,
   Html,
@@ -30,6 +29,7 @@ import { SKIP, visit } from "unist-util-visit";
 import { VFile } from "vfile";
 
 import { firstNonEmpty } from "./guards.ts";
+import { icon } from "./icons.ts";
 import { rehypePost } from "./markdown-hast.ts";
 import {
   AUDIO_EXT,
@@ -63,33 +63,15 @@ export interface Rendered {
   mermaid: boolean;
 }
 
-export const esc = (s: string): string =>
-  s.replace(
-    /[&<>"']/g,
-    (c) =>
-      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
-        c
-      ]!,
-  );
-
-const ICONS: Record<string, string> = {
-  pencil: '<path d="M12 20h9M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z"/>',
-  list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
-  info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>',
-  check: '<path d="M20 6L9 17l-5-5"/>',
-  flame:
-    '<path d="M8.5 14.5A2.5 2.5 0 0011 12c0-1.4-.5-2-1-3-1.1-2.1-.2-4 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 11-14 0c0-1.2.4-2.4 1-3a2.5 2.5 0 002.5 2.5z"/>',
-  help: '<circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 015.8 1c0 2-3 3-3 3M12 17h.01"/>',
-  alert:
-    '<path d="M10.3 3.9L1.8 18a2 2 0 001.7 3h17a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0zM12 9v4M12 17h.01"/>',
-  x: '<circle cx="12" cy="12" r="10"/><path d="M15 9l-6 6M9 9l6 6"/>',
-  zap: '<path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/>',
-  bug: '<path d="M8 2l1.9 1.9M16 2l-1.9 1.9M9 7.1V6a3 3 0 016 0v1.1M12 20a6 6 0 01-6-6v-3a4 4 0 014-4h4a4 4 0 014 4v3a6 6 0 01-6 6zM12 20v-9M6.5 13H2M22 13h-4.5M6 17l-3 2M18 17l3 2M6 9L3 7M18 9l3-2"/>',
-  quote:
-    '<path d="M3 21c3 0 7-1 7-8V5c0-1.3-.9-2-2-2H4c-1.2 0-2 .8-2 2v6c0 1.1.8 2 2 2h4c0 2.8-1 4-4 4M15 21c3 0 7-1 7-8V5c0-1.3-.9-2-2-2h-4c-1.2 0-2 .8-2 2v6c0 1.1.8 2 2 2h4c0 2.8-1 4-4 4"/>',
+const ESCAPES: Record<string, string> = {
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  '"': "&quot;",
+  "'": "&#39;",
 };
-const icon = (name: string) =>
-  `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] ?? ICONS.pencil}</svg>`;
+export const esc = (s: string): string =>
+  s.replace(/[&<>"']/g, (c) => ESCAPES[c] ?? c);
 
 // ---- raw HTML sanitiser ----
 const schema = {
@@ -149,6 +131,11 @@ function assetUrl(slug: string): string {
   return urlOf(slug);
 }
 
+function imageAlt(alt: string, label: string, width: number | undefined) {
+  if (alt !== "") return alt;
+  return label !== "" && width === undefined ? label : "";
+}
+
 function embedFor(
   ctx: RenderCtx,
   target: string,
@@ -159,26 +146,27 @@ function embedFor(
 ): string {
   const res = ctx.vault.resolve(target, ctx.note.path, md);
   if (res.kind === "none")
-    return `<span class="unresolved embed-missing">${esc(displayName(target) || anchor)}</span>`;
-  if (res.kind === "asset" && res.asset) {
+    return `<span class="unresolved embed-missing">${esc(firstNonEmpty(displayName(target), anchor))}</span>`;
+  if (res.kind === "asset" && res.asset !== undefined) {
     const ext = extOf(res.asset.path);
     const src = assetUrl(res.asset.slug);
     const size = sizeFromLabel(label);
     if (IMAGE_EXT.has(ext)) {
-      const dims = `${size.width ? ` width="${size.width}"` : ""}${size.height ? ` height="${size.height}"` : ""}`;
-      const altText = alt || (label && !size.width ? label : "");
+      const dims = `${size.width !== undefined ? ` width="${size.width}"` : ""}${size.height !== undefined ? ` height="${size.height}"` : ""}`;
+      const altText = imageAlt(alt, label, size.width);
       return `<a class="img-link" href="${esc(src)}"><img src="${esc(src)}" alt="${esc(altText)}" loading="lazy"${dims}></a>`;
     }
     if (ext === "pdf")
-      return `<iframe class="embed-pdf" src="${esc(src)}${anchor ? `#${esc(anchor)}` : ""}" title="${esc(displayName(target))}" loading="lazy"></iframe>`;
+      return `<iframe class="embed-pdf" src="${esc(src)}${anchor !== "" ? `#${esc(anchor)}` : ""}" title="${esc(displayName(target))}" loading="lazy"></iframe>`;
     if (AUDIO_EXT.has(ext))
       return `<audio controls preload="none" src="${esc(src)}"></audio>`;
     if (VIDEO_EXT.has(ext))
       return `<video controls preload="metadata" src="${esc(src)}"></video>`;
     return `<a class="file-link" href="${esc(src)}">${esc(res.asset.path.split("/").pop() ?? "file")}</a>`;
   }
-  const note = res.note!;
-  const href = urlOf(note.slug) + (anchor ? `#${anchorId(anchor)}` : "");
+  const note = res.note;
+  if (note === undefined) return "";
+  const href = urlOf(note.slug) + (anchor !== "" ? `#${anchorId(anchor)}` : "");
   if (
     ctx.depth >= 3 ||
     note.path === ctx.note.path ||
@@ -188,7 +176,7 @@ function embedFor(
   ctx.deps.add(note.path);
   const inner = renderEmbeddedBody(ctx, note, anchor);
   const heading =
-    anchor && !anchor.startsWith("^")
+    anchor !== "" && !anchor.startsWith("^")
       ? ` &sect; ${esc(anchor.split("#").pop() ?? "")}`
       : "";
   return `<div class="embed"><a class="embed-src" href="${esc(href)}">${esc(note.title)}${heading}</a><div class="embed-body">${inner}</div></div>`;
@@ -217,14 +205,14 @@ function renderEmbeddedBody(
     toc: [],
     mermaid: false,
   };
-  const tree = front.parse(stripComments(readBody(parent.vault, note))) as Root;
-  let nodes = tree.children as RootContent[];
-  if (anchor) nodes = selectSection(tree, anchor);
+  const tree = front.parse(stripComments(readBody(parent.vault, note)));
+  let nodes: RootContent[] = tree.children;
+  if (anchor !== "") nodes = selectSection(tree, anchor);
   const sectioned: Root = { type: "root", children: nodes };
   transform(sectioned, sub);
   const file = new VFile();
   file.data.ctx = sub;
-  const hast = back.runSync(sectioned, file) as HRoot;
+  const hast = back.runSync(sectioned, file);
   if (sub.mermaid) parent.mermaid = true;
   return String(back.stringify(hast, file));
 }
@@ -233,14 +221,11 @@ function selectSection(tree: Root, anchor: string): RootContent[] {
   const kids = tree.children;
   if (anchor.startsWith("^")) {
     const id = anchor.slice(1).toLowerCase();
-    const idx = kids.findIndex((k) => endsWithBlockId(k, id));
-    if (idx === -1) return [];
-    const k = kids[idx]!;
+    const k = kids.find((n) => endsWithBlockId(n, id));
+    if (k === undefined) return [];
     if (k.type === "list") {
-      const item = k.children.find((li) =>
-        endsWithBlockId(li as RootContent, id),
-      );
-      if (item) return [{ ...k, children: [item] } as RootContent];
+      const item = k.children.find((li) => endsWithBlockId(li, id));
+      if (item !== undefined) return [{ ...k, children: [item] }];
     }
     return [k];
   }
@@ -248,34 +233,29 @@ function selectSection(tree: Root, anchor: string): RootContent[] {
   const start = kids.findIndex(
     (k) => k.type === "heading" && slugHeading(mdText(k)) === want,
   );
-  if (start === -1) return [];
-  const depth = (kids[start] as { depth: number }).depth;
+  const startNode = kids[start];
+  if (startNode?.type !== "heading") return [];
+  const depth = startNode.depth;
   let end = start + 1;
-  while (
-    end < kids.length &&
-    !(
-      kids[end]!.type === "heading" &&
-      (kids[end] as { depth: number }).depth <= depth
-    )
-  )
-    end++;
+  for (; end < kids.length; end++) {
+    const k = kids[end];
+    if (k?.type === "heading" && k.depth <= depth) break;
+  }
   return kids.slice(start, end);
 }
 
 function endsWithBlockId(node: RootContent, id: string): boolean {
-  const own = (n: RootContent): boolean => {
-    if (n.type === "paragraph" || n.type === "tableRow") {
-      const m = BLOCK_ID_RE.exec(mdText(n));
-      return Boolean(m) && m[1]!.toLowerCase() === id;
-    }
-    if (n.type === "blockquote" || n.type === "listItem" || n.type === "list") {
-      const last = (n as { children: RootContent[] }).children;
-      return last.some((c) => own(c));
-    }
-    if (n.type === "table") return false;
-    return false;
-  };
-  return own(node);
+  if (node.type === "paragraph" || node.type === "tableRow") {
+    const m = BLOCK_ID_RE.exec(mdText(node));
+    return m?.[1]?.toLowerCase() === id;
+  }
+  if (
+    node.type === "blockquote" ||
+    node.type === "listItem" ||
+    node.type === "list"
+  )
+    return node.children.some((c) => endsWithBlockId(c, id));
+  return false;
 }
 
 function transform(tree: Root, ctx: RenderCtx): void {
@@ -518,6 +498,15 @@ function transformEmbedParagraphs(tree: Root): void {
   });
 }
 
+function defaultLabel(ctx: RenderCtx, target: string, anchor: string): string {
+  if (target !== "")
+    return (
+      displayName(target) +
+      (anchor !== "" && !anchor.startsWith("^") ? ` > ${anchor}` : "")
+    );
+  return anchor.startsWith("^") ? ctx.note.title : anchor;
+}
+
 function wikilink(
   ctx: RenderCtx,
   target: string,
@@ -525,19 +514,12 @@ function wikilink(
   label: string,
 ): PhrasingContent {
   const res = ctx.vault.resolve(target, ctx.note.path);
-  const shown =
-    label ||
-    (target
-      ? displayName(target) +
-        (anchor && !anchor.startsWith("^") ? ` > ${anchor}` : "")
-      : anchor.startsWith("^")
-        ? ctx.note.title
-        : anchor);
-  if (res.kind === "note" && res.note) {
+  const shown = firstNonEmpty(label, defaultLabel(ctx, target, anchor));
+  if (res.kind === "note" && res.note !== undefined) {
     const href =
       target === ""
         ? `#${anchorId(anchor)}`
-        : urlOf(res.note.slug) + (anchor ? `#${anchorId(anchor)}` : "");
+        : urlOf(res.note.slug) + (anchor !== "" ? `#${anchorId(anchor)}` : "");
     return {
       type: "link",
       url: href,
@@ -545,11 +527,13 @@ function wikilink(
       data: { hProperties: { className: ["wikilink"] } },
     };
   }
-  if (res.kind === "asset" && res.asset) {
+  if (res.kind === "asset" && res.asset !== undefined) {
     return {
       type: "link",
       url: assetUrl(res.asset.slug),
-      children: [text(label || res.asset.path.split("/").pop() || shown)],
+      children: [
+        text(firstNonEmpty(label, res.asset.path.split("/").pop(), shown)),
+      ],
       data: { hProperties: { className: ["wikilink", "file"] } },
     };
   }
@@ -586,7 +570,7 @@ export function renderMarkdown(
     toc: [],
     mermaid: false,
   };
-  const tree = front.parse(stripComments(body)) as Root;
+  const tree = front.parse(stripComments(body));
   // The page shows the title above the note: drop a first heading that repeats it.
   const first = tree.children[0];
   if (
@@ -598,7 +582,7 @@ export function renderMarkdown(
   transform(tree, ctx);
   const file = new VFile();
   file.data.ctx = ctx;
-  const hast = back.runSync(tree, file) as HRoot;
+  const hast = back.runSync(tree, file);
   const out = String(back.stringify(hast, file));
   return { html: out, toc: ctx.toc, deps: [...ctx.deps], mermaid: ctx.mermaid };
 }
@@ -614,7 +598,7 @@ const cache = new Map<string, CacheEntry>();
 
 export function renderCached(vault: Vault, note: Note): Rendered {
   const hit = cache.get(note.path);
-  if (hit && hit.structure === vault.structureVersion) {
+  if (hit !== undefined && hit.structure === vault.structureVersion) {
     let ok = true;
     for (const [p, m] of hit.mtimes) {
       if ((vault.notes.get(p)?.mtimeMs ?? -1) !== m) {
@@ -638,7 +622,10 @@ export function renderCached(vault: Vault, note: Note): Rendered {
   const mtimes = new Map<string, number>([[note.path, note.mtimeMs]]);
   for (const d of r.deps) mtimes.set(d, vault.notes.get(d)?.mtimeMs ?? -1);
   cache.set(note.path, { r, structure: vault.structureVersion, mtimes });
-  if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value as string);
+  if (cache.size > CACHE_MAX) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
   return r;
 }
 
