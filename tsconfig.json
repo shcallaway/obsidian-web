@@ -1,16 +1,11 @@
 {
+  "extends": "@shcallaway/lint/tsconfig/node.json",
   "compilerOptions": {
-    "target": "ES2023", "lib": ["ES2023"],
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
-    "strict": true,
     "noEmit": true,
     "allowImportingTsExtensions": true,
-    "verbatimModuleSyntax": true,
-    "erasableSyntaxOnly": true,
-    "skipLibCheck": true,
-    "noUncheckedIndexedAccess": false,
-    "types": ["node"]
+    "erasableSyntaxOnly": true
   },
   "include": ["app/**/*.ts"]
 }
