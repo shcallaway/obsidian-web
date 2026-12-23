@@ -1,0 +1,9 @@
+{
+  "exceptions": [
+    {
+      "rule": "healthcheck-path",
+      "path": "tailnet/railway.toml",
+      "reason": "Tailscale sidecar: no HTTP health endpoint."
+    }
+  ]
+}
