@@ -5,7 +5,7 @@
 # No VOLUME instruction: Railway rejects it, the `web-data` volume mounts at /data.
 
 # ---- build stage: full image has the toolchain better-sqlite3 needs if no prebuilt binary matches
-FROM --platform=linux/amd64 node:22-bookworm AS build
+FROM --platform=linux/amd64 node:22-bookworm@sha256:9e8b1147e80ab337b0f2f41bfac690fea276ca07260da6131096cee403152d63 AS build
 
 # obsidian-headless, the app's libraries and the two font packages, pinned by package.json + lockfile.
 WORKDIR /opt/obsidian-web
@@ -13,7 +13,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund --omit=dev && npm cache clean --force
 
 # ---- runtime
-FROM --platform=linux/amd64 node:22-bookworm-slim
+FROM --platform=linux/amd64 node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e
 
 ARG S6_OVERLAY_VERSION=3.2.1.0
 ARG S6_NOARCH_SHA256=42e038a9a00fc0fef70bf0bc42f625a9c14f8ecdfe77d4ad93281edf717e10c5
