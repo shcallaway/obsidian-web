@@ -1,19 +1,13 @@
 #!/bin/sh
-# Tailnet sidecar for obsidian-web. Derived from mcp-kit's tailnet-sidecar/entrypoint.sh:
-# joins one tailnet as a tagged node and serves https://<hostname>.<tailnet>.ts.net/ by
-# proxying to UPSTREAM (normally the app's Railway private address). It supervises itself:
-# any unrecoverable state exits non-zero so Railway's restart policy restarts the container.
+# Tailscale sidecar for obsidian-web: joins one tailnet as a tagged node and serves
+# https://<hostname>.<tailnet>.ts.net/ by proxying to UPSTREAM (the viewer, port 8080) with
+# `tailscale serve --https`. The `<tailnet>.ts.net` part comes from the node itself; nothing here
+# hardcodes it. It supervises itself: any unrecoverable state exits non-zero so the platform's
+# restart policy restarts the container.
 #
-# Serves only the node's ts.net name, https://obsidian.<tailnet>.ts.net (the `<tailnet>.ts.net`
-# part is the TS_TAILNET_SUFFIX convention; nothing here hardcodes it) with `tailscale serve --https`.
-# The old pretty name (obsidian.internal.sherwoodcallaway.com) belonged to the tailnet edge, which is
-# retired with the `.internal` convention (exposure migration v3). The node name `obsidian` is the
-# web node; the MCP node is `obsidian-mcp` and is not touched by this repo.
-#
-# Never re-register under a new name (obsidian-1 incident, 2026-12-07). A restart reads the saved
-# node from the volume and must NOT log in again: a fresh login with the auth key creates a new
-# machine, and while the old `obsidian` machine still exists the control plane names it obsidian-1,
-# which breaks obsidian.shcallaway.link (it redirects to obsidian.<tailnet>.ts.net). So:
+# Never re-register under a new name: a restart reads the saved node from the state volume and must
+# NOT log in again, because a fresh login with the auth key creates a new machine, and while the old
+# one still exists the control plane names it <hostname>-1. So:
 #   - `tailscaled` answers with NoState for a moment while it loads its state; that is "not loaded
 #     yet", never "needs login". We wait for a settled state before deciding anything.
 #   - A failed `tailscale up` is retried in this process (tailscaled keeps running, same state dir);
@@ -33,10 +27,10 @@
 #                         (tskey-client-...), or an auth key. For an OAuth
 #                         client "?preauthorized=true" is appended if absent.
 #                         Not needed again once the state volume has the node.
-#   TS_HOSTNAME           required: the node name, e.g. bing-webmaster
+#   TS_HOSTNAME           required: the node name, e.g. vault
 #   UPSTREAM              required: where to proxy, host:port or a URL,
-#                         e.g. api.railway.internal:8080 (http:// assumed)
-#   TS_TAGS               default tag:mcp-server
+#                         e.g. viewer:8080 (http:// assumed)
+#   TS_TAGS               default tag:obsidian-web
 #   TS_STATE_DIR          default /var/lib/tailscale (mount the volume here)
 #   TS_HTTPS_PORT         default 443
 #   TS_UNHEALTHY_SECONDS  default 120: tolerated time without a Running node
@@ -45,16 +39,16 @@
 #                         apart, default 10) on the SAME running tailscaled and
 #                         state dir before giving up and exiting
 #   TS_NAME_LOG_SECONDS   default 300: heartbeat `name-check ok <fqdn>` log line
-#                         (the alerts gate reads it through Railway logs)
+#                         (for log-based alerts)
 #   TS_NAME_GRACE_SECONDS default 120: how long the node may carry a name other
-#                         than TS_HOSTNAME (e.g. obsidian-1) before exiting
-#                         non-zero, so Railway shows the deploy as crashed
+#                         than TS_HOSTNAME (e.g. vault-1) before exiting
+#                         non-zero, so the platform shows the deploy as crashed
 #   TS_EXTRA_ARGS         extra `tailscale up` flags
 set -eu
 
 log() { printf '[tailnet-sidecar] %s\n' "$*"; }
 tailscaled_pid=""
-# Exit non-zero (Railway restarts the container) but stop tailscaled first, so its state file is
+# Exit non-zero (the platform restarts the container) but stop tailscaled first, so its state file is
 # flushed instead of cut off when the container's main process exits.
 die() {
   log "fatal: $*"
@@ -67,7 +61,7 @@ die() {
 
 : "${TS_HOSTNAME:?TS_HOSTNAME is required}"
 : "${UPSTREAM:?UPSTREAM is required (host:port)}"
-TS_TAGS="${TS_TAGS:-tag:mcp-server}"
+TS_TAGS="${TS_TAGS:-tag:obsidian-web}"
 TS_STATE_DIR="${TS_STATE_DIR:-/var/lib/tailscale}"
 TS_HTTPS_PORT="${TS_HTTPS_PORT:-443}"
 TS_UNHEALTHY_SECONDS="${TS_UNHEALTHY_SECONDS:-120}"
@@ -141,7 +135,7 @@ settle_state() {
   printf '%s' "$(backend_state)"
 }
 
-# This node's own MagicDNS name (no trailing dot), e.g. obsidian.siamese-chromatic.ts.net, and its
+# This node's own MagicDNS name (no trailing dot), e.g. vault.example-tailnet.ts.net, and its
 # first label. Both come from one `status` call per poll (--peers=false keeps it small).
 self_fqdn() {
   ts status --json --peers=false 2>/dev/null |
@@ -256,7 +250,7 @@ while :; do
     else
       [ "$name_bad_since" -eq 0 ] || { log "name-check ok $fqdn (name is right again)"; last_name_ok_log=0; }
       name_bad_since=0
-      # Heartbeat the monitor reads through Railway logs (the host cannot reach a tag:mcp-server node):
+      # Heartbeat for log-based alerts (for log-based alerts):
       # the newest `name-check` line must be `ok` and recent.
       if [ -n "$fqdn" ] && [ $((now - last_name_ok_log)) -ge "$TS_NAME_LOG_SECONDS" ]; then
         last_name_ok_log="$now"

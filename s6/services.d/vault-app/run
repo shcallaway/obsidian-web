@@ -2,5 +2,5 @@
 # The vault viewer: reads /data/vault directly (the sync service keeps it current) and serves on
 # APP_PORT. No build step. Needs `ob sync` to have run once; until then it answers "reading the vault".
 export XDG_CONFIG_HOME=/data/config
-cd /opt/vault-viewer
+cd /opt/obsidian-web
 exec s6-setuidgid node node --experimental-strip-types --disable-warning=ExperimentalWarning app/server.ts

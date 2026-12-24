@@ -7,7 +7,7 @@
 
 # ---- build stage: the app's libraries, pinned by package.json and the lockfile
 FROM node:22-bookworm@sha256:9e8b1147e80ab337b0f2f41bfac690fea276ca07260da6131096cee403152d63 AS build
-WORKDIR /opt/vault-viewer
+WORKDIR /opt/obsidian-web
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund --omit=dev && npm cache clean --force
 
@@ -37,14 +37,14 @@ RUN apt-get update && \
   tar -C / -Jxpf "s6-overlay-${S6_ARCH}.tar.xz" && \
   rm -f s6-overlay-*.tar.xz
 
-COPY --from=build --chown=node:node /opt/vault-viewer/node_modules /opt/vault-viewer/node_modules
-RUN ln -s /opt/vault-viewer/node_modules/.bin/ob /usr/local/bin/ob
+COPY --from=build --chown=node:node /opt/obsidian-web/node_modules /opt/obsidian-web/node_modules
+RUN ln -s /opt/obsidian-web/node_modules/.bin/ob /usr/local/bin/ob
 
-COPY --chown=node:node package.json /opt/vault-viewer/package.json
-COPY --chown=node:node scripts /opt/vault-viewer/scripts
-COPY --chown=node:node server /opt/vault-viewer/server
-COPY --chown=node:node app /opt/vault-viewer/app
-COPY --chown=node:node fixtures/demo-vault /opt/vault-viewer/fixtures/demo-vault
+COPY --chown=node:node package.json /opt/obsidian-web/package.json
+COPY --chown=node:node scripts /opt/obsidian-web/scripts
+COPY --chown=node:node server /opt/obsidian-web/server
+COPY --chown=node:node app /opt/obsidian-web/app
+COPY --chown=node:node fixtures/demo-vault /opt/obsidian-web/fixtures/demo-vault
 COPY s6/cont-init.d /etc/cont-init.d
 COPY s6/services.d /etc/services.d
 

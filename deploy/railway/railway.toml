@@ -1,0 +1,10 @@
+# Example Railway config for the viewer service. In the service settings, set the config file path to
+# /deploy/railway/railway.toml (or copy these values into the dashboard).
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "Dockerfile"
+
+[deploy]
+healthcheckPath = "/livez"
+healthcheckTimeout = 120
+restartPolicyType = "ALWAYS"

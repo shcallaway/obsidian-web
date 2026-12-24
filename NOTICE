@@ -1,4 +1,4 @@
-Vault Viewer: third-party notices
+obsidian-web: third-party notices
 
 This project reads Obsidian-flavoured Markdown and uses the URL slug rules of Quartz
 (https://quartz.jzhao.xyz), so that links such as `/projects/home-lab/nas-setup` match what a Quartz

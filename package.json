@@ -1,17 +1,17 @@
 {
-  "name": "vault-viewer",
+  "name": "obsidian-web",
   "version": "0.1.0",
   "private": true,
   "description": "Read-only web viewer for an Obsidian vault: wikilinks, backlinks, callouts, live updates and built-in search.",
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "typecheck": "tsc --noEmit",
-    "lint": "shcallaway-lint check",
-    "build": "shcallaway-lint check && node scripts/check-build.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.web.json",
+    "lint": "oxfmt --check app scripts server && oxlint --deny-warnings app scripts server && npm run typecheck && knip",
+    "format": "oxfmt --write app scripts server && oxlint --fix app scripts server",
+    "build": "npm run lint && node scripts/check-build.mjs",
     "dev": "VAULT_DIR=fixtures/demo-vault DATA_DIR=/tmp/ow-dev APP_PORT=8082 node --experimental-strip-types --disable-warning=ExperimentalWarning app/server.ts",
-    "sync-gui": "node scripts/sync-gui.mjs",
-    "check": "shcallaway-lint check"
+    "check": "npm run lint"
   },
   "dependencies": {
     "@fontsource-variable/inter": "5.3.0",
@@ -38,10 +38,12 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@shcallaway/lint": "https://github.com/shcallaway/lint/releases/download/v0.5.0/shcallaway-lint-0.5.0.tgz",
     "@types/hast": "^3.0.4",
     "@types/mdast": "^4.0.4",
     "@types/node": "^22.10.0",
+    "knip": "6.57.0",
+    "oxfmt": "0.84.0",
+    "oxlint": "1.99.0",
     "typescript": "7.1.2"
   },
   "engines": {

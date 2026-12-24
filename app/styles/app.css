@@ -1,6 +1,6 @@
-/* Vault viewer: layout and Obsidian blocks on top of the gui tokens (gui.css, generated).
-   Colour, type, radius and the reading prose scale come from @shcallaway/gui; only layout and the
-   few note-specific blocks (callouts by type, embeds, code label, palette) live here. */
+/* Vault viewer: layout and Obsidian blocks on top of the design tokens in gui.css. Colour, type, radius
+   and the reading prose scale come from the tokens; only layout and the few note-specific blocks
+   (callouts by type, embeds, code label, palette) live here. */
 @font-face {
   font-family: "Inter Variable";
   font-style: normal;

@@ -1,4 +1,4 @@
-# Vault Viewer
+# obsidian-web
 
 A small, read-only web viewer for an [Obsidian](https://obsidian.md) vault. Point it at a folder of
 Markdown notes, or at an Obsidian Sync vault, and read your notes in a browser: wikilinks, backlinks,
@@ -42,7 +42,7 @@ docker compose -f docker-compose.yml -f docker-compose.sync.yml up --build
 
 ```sh
 npm ci
-VAULT_DIR=~/Notes DATA_DIR=/tmp/vault-viewer APP_PORT=8082 \
+VAULT_DIR=~/Notes DATA_DIR=/tmp/obsidian-web APP_PORT=8082 \
   node --experimental-strip-types --disable-warning=ExperimentalWarning app/server.ts
 ```
 
