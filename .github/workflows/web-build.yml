@@ -59,3 +59,38 @@ jobs:
           curl -fsS http://127.0.0.1:8080/status.json | grep -q '"state":"serving"'
       - if: failure()
         run: docker compose logs
+  export:
+    # The open-source tree, built from this commit: lint, smoke runs, and a fresh `docker compose up`
+    # against the demo vault with search checked, exactly as a clean clone would run them.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: python3 scripts/export-oss.py "$RUNNER_TEMP/export"
+      - name: Lint and smoke runs of the exported tree
+        working-directory: ${{ runner.temp }}/export
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+      - name: docker compose up on the exported tree
+        working-directory: ${{ runner.temp }}/export
+        run: |
+          docker compose up --build --detach
+          for i in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:8080/health >/dev/null 2>&1 && break
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:8080/projects/ | grep -q "Home lab"
+          for i in $(seq 1 30); do
+            curl -fsS "http://127.0.0.1:8080/_/search?q=snapshotz" | grep -q "Home lab backup plan" && break
+            sleep 1
+          done
+          curl -fsS "http://127.0.0.1:8080/_/search?q=snapshotz" | grep -q "Home lab backup plan"
+      - if: failure()
+        working-directory: ${{ runner.temp }}/export
+        run: docker compose logs
