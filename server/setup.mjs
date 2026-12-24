@@ -1,9 +1,10 @@
-// One-time Obsidian sign-in for obsidian-web, reached through nginx at /setup (tailnet only).
-// `ob login` takes no token from the environment on first use, so he signs in here once:
-// the form runs `ob login`, `ob sync-setup` (E2EE password from VAULT_PASSWORD, which Railway
-// references from vault-cortex) and `ob sync-config --mode mirror-remote`, then writes
-// /data/state/configured and answers 404 from then on. The password is passed to `ob` and
-// never stored or logged; only the sign-in token `ob` writes to /data/config is kept.
+// One-time Obsidian sign-in for the viewer's sync mode (VAULT_SOURCE=sync), reached through the viewer
+// at /setup. `ob login` takes no token from the environment on first use, so either you sign in here once,
+// or you set OBSIDIAN_EMAIL and OBSIDIAN_PASSWORD (accounts without 2FA) and this process signs in at start.
+// Either way it runs `ob login`, `ob sync-setup` (the end-to-end encryption password comes from
+// VAULT_PASSWORD) and `ob sync-config --mode mirror-remote`, then writes /data/state/configured and answers
+// 404 from then on. Passwords are passed to `ob` and never stored or logged; only the sign-in token `ob`
+// writes to /data/config is kept.
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -344,3 +345,31 @@ createServer((req, res) => {
     }),
   );
 });
+
+// Unattended sign-in from the environment (no 2FA accounts only: a 2FA code cannot be preset).
+const AUTO_EMAIL = (process.env.OBSIDIAN_EMAIL ?? "").trim();
+const AUTO_PASSWORD = process.env.OBSIDIAN_PASSWORD ?? "";
+if (
+  !configured() &&
+  AUTO_EMAIL !== "" &&
+  AUTO_PASSWORD !== "" &&
+  VAULT_NAME !== "" &&
+  VAULT_PASSWORD !== ""
+) {
+  runLink(AUTO_EMAIL, AUTO_PASSWORD, "")
+    .then((r) => {
+      console.log(
+        JSON.stringify({
+          level: r.error === undefined ? "info" : "error",
+          event: r.error === undefined ? "auto_link_done" : "auto_link_failed",
+          ...(r.error === undefined ? {} : { message: r.error }),
+        }),
+      );
+    })
+    .catch((/** @type {unknown} */ e) => {
+      console.error(
+        "auto link error:",
+        e instanceof Error ? e.message : String(e),
+      );
+    });
+}

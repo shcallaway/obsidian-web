@@ -1,0 +1,24 @@
+# Override that mirrors an Obsidian Sync vault instead of serving a folder (download only: it never
+# writes to your vault). Put the values in .env (see .env.example), then:
+#   docker compose -f docker-compose.yml -f docker-compose.sync.yml up --build
+# Open http://127.0.0.1:8080/setup once to sign in to Obsidian, or set OBSIDIAN_EMAIL and
+# OBSIDIAN_PASSWORD (accounts without 2FA) to sign in unattended. Credentials come from the
+# environment only; nothing is baked into the image.
+services:
+  viewer:
+    environment:
+      VAULT_SOURCE: sync
+      VAULT_NAME: ${VAULT_NAME:?name of the Obsidian Sync vault}
+      VAULT_PASSWORD: ${VAULT_PASSWORD:?end-to-end encryption password of the vault}
+      OBSIDIAN_EMAIL: ${OBSIDIAN_EMAIL:-}
+      OBSIDIAN_PASSWORD: ${OBSIDIAN_PASSWORD:-}
+      SYNC_EXCLUDED_FOLDERS: ${SYNC_EXCLUDED_FOLDERS:-}
+    volumes:
+      # Replaces the folder mount of the base file: the vault is mirrored into a volume.
+      - synced-vault:/data/vault
+      - viewer-data:/data/state
+      - viewer-config:/data/config
+
+volumes:
+  synced-vault:
+  viewer-config:

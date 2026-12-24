@@ -1,4 +1,6 @@
 #!/command/with-contenv bash
+# One-time Obsidian sign-in page (sync mode only). In folder mode this service just idles.
+if [ "${VAULT_SOURCE:-folder}" != sync ]; then exec sleep infinity; fi
 export XDG_CONFIG_HOME=/data/config
-cd /opt/obsidian-web
+cd /opt/vault-viewer
 exec s6-setuidgid node node server/setup.mjs
