@@ -1,0 +1,9 @@
+#!/command/with-contenv bash
+# Waits for the one-time sign-in (setup service), then keeps the mirror running. Sync mode only.
+if [ "${VAULT_SOURCE:-folder}" != sync ]; then exec sleep infinity; fi
+until [ -f /data/state/configured ]; do sleep 5; done
+export XDG_CONFIG_HOME=/data/config
+cd /opt/obsidian-web
+s6-setuidgid node bash scripts/sync-run.sh
+# `ob` exited: s6 restarts this service; do not hammer Obsidian's servers in a crash loop.
+sleep 15

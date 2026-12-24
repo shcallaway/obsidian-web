@@ -1,0 +1,10 @@
+#!/command/with-contenv bash
+# Prepare /data for the unprivileged service user. In folder mode the vault is served as it is (often a
+# read-only bind mount of the user's own folder), so it is never touched; only the viewer's state is.
+set -eu
+mkdir -p /data/state /data/config
+chown -R node:node /data/state /data/config
+if [ "${VAULT_SOURCE:-folder}" = sync ]; then
+  mkdir -p /data/vault
+  chown -R node:node /data/vault
+fi

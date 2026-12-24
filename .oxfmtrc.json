@@ -1,0 +1,29 @@
+{
+  "printWidth": 80,
+  "tabWidth": 2,
+  "useTabs": false,
+  "semi": true,
+  "singleQuote": false,
+  "jsxSingleQuote": false,
+  "quoteProps": "as-needed",
+  "trailingComma": "all",
+  "bracketSpacing": true,
+  "arrowParens": "always",
+  "endOfLine": "lf",
+  "insertFinalNewline": true,
+  "sortImports": {},
+  "ignorePatterns": [
+    "**/dist/**",
+    "**/build/**",
+    "**/public/**",
+    "**/vendor/**",
+    "**/node_modules/**",
+    "**/*.generated.*",
+    "**/*.gen.*",
+    "**/*.min.js",
+    "**/storybook-static/**",
+    "package-lock.json",
+    "docs/**",
+    "deploy/**"
+  ]
+}

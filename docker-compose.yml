@@ -1,0 +1,27 @@
+# Serve a folder of Markdown notes (an Obsidian vault) read-only on http://127.0.0.1:8080.
+#   docker compose up --build                       serves the bundled demo vault
+#   VAULT_PATH=~/Notes docker compose up --build    serves your own folder
+# For an Obsidian Sync vault instead, add the sync override: see docker-compose.sync.yml.
+# The viewer has no login. It is published on 127.0.0.1 only; read SECURITY.md before changing that.
+services:
+  viewer:
+    build: .
+    image: obsidian-web:local
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${APP_PORT:-8080}:8080"
+    environment:
+      VAULT_SOURCE: folder
+      SITE_TITLE: ${SITE_TITLE:-}
+      TZ: ${TZ:-UTC}
+      HIDDEN_FOLDERS: ${HIDDEN_FOLDERS:-}
+      VAULT_CORTEX_URL: ${VAULT_CORTEX_URL:-}
+      VAULT_CORTEX_TOKEN: ${VAULT_CORTEX_TOKEN:-}
+    volumes:
+      # The notes, read-only. Files must be readable by uid 1000 (the image's `node` user).
+      - ${VAULT_PATH:-./fixtures/demo-vault}:/data/vault:ro
+      # Index snapshot and other state; safe to delete.
+      - viewer-data:/data/state
+    restart: unless-stopped
+
+volumes:
+  viewer-data:

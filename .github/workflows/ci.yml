@@ -1,0 +1,63 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm run lint
+      # Syntax-checks the scripts and runs the demo-vault smoke runs (no unit tests in this project).
+      - run: node scripts/check-build.mjs
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - run: docker build --tag obsidian-web:ci .
+      - name: Check runtime config and scripts
+        run: |
+          docker run --rm --entrypoint bash obsidian-web:ci -ec '
+            cd /opt/obsidian-web
+            for script in scripts/*.mjs; do node --check "$script"; done
+            bash -n scripts/sync-run.sh
+            bash -n /etc/services.d/vault-app/run
+            bash -n /etc/services.d/setup/run
+            bash -n /etc/services.d/sync/run
+            bash -n /etc/cont-init.d/10-data
+            node scripts/check-build.mjs
+          '
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Serve the demo vault with docker compose
+        run: |
+          docker compose up --build --detach
+          for i in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:8080/health >/dev/null 2>&1 && break
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:8080/health
+          curl -fsS http://127.0.0.1:8080/projects/ | grep -q "Home lab"
+          curl -fsS http://127.0.0.1:8080/projects/home-lab/nas-setup | grep -q "NAS setup"
+          for i in $(seq 1 30); do
+            curl -fsS "http://127.0.0.1:8080/_/search?q=snapshotz" | grep -q "Home lab backup plan" && break
+            sleep 1
+          done
+          curl -fsS "http://127.0.0.1:8080/_/search?q=snapshotz" | grep -q "Home lab backup plan"
+          curl -fsS http://127.0.0.1:8080/status.json | grep -q '"state":"serving"'
+      - if: failure()
+        run: docker compose logs
