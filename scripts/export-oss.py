@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 REPO = Path(__file__).resolve().parent.parent
 LINT_PKG = REPO / "node_modules/@shcallaway/lint"
@@ -37,32 +38,43 @@ SCRUB = [
 ALLOW_LINE = re.compile(r"^Copyright \(c\) 2026 Sherwood Callaway$")
 SCRUB_PERSON = ["sherwood", "callaway", "shcallaway"]
 
-
-def sh(*args, cwd=None):
-    return subprocess.run(args, cwd=cwd, check=True, capture_output=True, text=True).stdout
+ARGC = 2
 
 
-def jsonc(text: str):
-    return json.loads("\n".join(l for l in text.splitlines() if not l.strip().startswith("//")))
+def sh(*args: str, cwd: Path | None = None) -> str:
+    return subprocess.run(
+        args, cwd=cwd, check=True, capture_output=True, text=True
+    ).stdout
 
 
-def main(out: Path):
-    if out.exists():
-        shutil.rmtree(out)
-    out.mkdir(parents=True)
-    tar = subprocess.run(["git", "archive", "HEAD"], cwd=REPO, check=True, capture_output=True).stdout
-    subprocess.run(["tar", "-x", "-C", str(out)], input=tar, check=True)
+def jsonc(text: str) -> dict[str, Any]:
+    return json.loads(
+        "\n".join(ln for ln in text.splitlines() if not ln.strip().startswith("//"))
+    )
 
-    # ---- the project's old private name becomes its public one in every text file
+
+def rename_project(out: Path) -> None:
+    """The project's old private name becomes its public one in every text file."""
     for f in out.rglob("*"):
-        if f.is_file() and f.suffix in {".ts", ".mjs", ".js", ".sh", ".md", ".json", ".yml", ".toml"}:
+        if f.is_file() and f.suffix in {
+            ".ts",
+            ".mjs",
+            ".js",
+            ".sh",
+            ".md",
+            ".json",
+            ".yml",
+            ".toml",
+        }:
             if f.name == "package-lock.json":
                 continue
             t = f.read_text()
             if "obsidian-web" in t:
                 f.write_text(t.replace("obsidian-web", "vault-viewer"))
 
-    # ---- drop private-deployment files
+
+def drop_private_files(out: Path) -> None:
+    """Remove files only the private deployment needs."""
     for rel in [
         "railway-standard.json",
         "lint-budget.json",
@@ -76,7 +88,9 @@ def main(out: Path):
     ]:
         (out / rel).unlink()
 
-    # ---- deploy/ examples (placeholders only)
+
+def deploy_tailscale(out: Path) -> None:
+    """Re-add the tailnet sidecar as a placeholder example under deploy/tailscale."""
     tail = out / "tailnet"
     dst = out / "deploy/tailscale"
     dst.mkdir(parents=True)
@@ -106,10 +120,17 @@ def main(out: Path):
     body = body.replace("e.g. bing-webmaster", "e.g. vault")
     body = body.replace("api.railway.internal:8080", "viewer:8080")
     body = body.replace("(e.g. obsidian-1)", "(e.g. vault-1)")
-    body = body.replace("(the alerts gate reads it through Railway logs)", "(for log-based alerts)")
+    body = body.replace(
+        "(the alerts gate reads it through Railway logs)", "(for log-based alerts)"
+    )
     body = re.sub(r"\(the host cannot reach a [^)]*\)", "(for log-based alerts)", body)
-    body = body.replace("Heartbeat the monitor reads through Railway logs", "Heartbeat for log-based alerts")
-    body = body.replace("obsidian.siamese-chromatic.ts.net", "vault.example-tailnet.ts.net")
+    body = body.replace(
+        "Heartbeat the monitor reads through Railway logs",
+        "Heartbeat for log-based alerts",
+    )
+    body = body.replace(
+        "obsidian.siamese-chromatic.ts.net", "vault.example-tailnet.ts.net"
+    )
     (dst / "entrypoint.sh").write_text(header + body)
     (dst / "entrypoint.sh").chmod(0o755)
     df = (dst / "Dockerfile").read_text()
@@ -142,6 +163,12 @@ Do not publish the viewer's own port when you use this: the sidecar reaches it o
 The variables the script reads are documented at the top of `entrypoint.sh`.
 """
     )
+
+    shutil.rmtree(tail)
+
+
+def deploy_railway(out: Path) -> None:
+    """Add the Railway example under deploy/railway."""
     rw = out / "deploy/railway"
     rw.mkdir(parents=True)
     (rw / "railway.toml").write_text(
@@ -174,9 +201,10 @@ The image runs on any container host; this is how to run it on [Railway](https:/
    `/deploy/tailscale` and mounts its own volume at `/var/lib/tailscale`.
 """
     )
-    shutil.rmtree(tail)
 
-    # ---- design system: the stylesheet is vendored; keep it as a plain source file
+
+def vendor_design_system(out: Path) -> None:
+    """Keep the vendored design-token stylesheet as a plain source file."""
     gui = out / "app/styles/gui.css"
     css = gui.read_text()
     css = re.sub(r"^/\* GENERATED.*?\*/\n", "", css, count=1, flags=re.S)
@@ -197,7 +225,9 @@ The image runs on any container host; this is how to run it on [Railway](https:/
     )
     app_css.write_text(t)
 
-    # ---- tooling: the same tools, called directly, config inlined
+
+def inline_tooling(out: Path) -> None:
+    """Call the lint tools directly, with their config inlined."""
     pkg = json.loads((out / "package.json").read_text())
     del pkg["devDependencies"]["@shcallaway/lint"]
     lint_pkg = json.loads((LINT_PKG / "package.json").read_text())
@@ -215,7 +245,7 @@ The image runs on any container host; this is how to run it on [Railway](https:/
     (out / "package.json").write_text(json.dumps(pkg, indent=2) + "\n")
 
     base = json.loads((LINT_PKG / "tsconfig/base.json").read_text())["compilerOptions"]
-    for name, extra in (("tsconfig.json", None), ("tsconfig.web.json", None)):
+    for name in ("tsconfig.json", "tsconfig.web.json"):
         cfg = json.loads((out / name).read_text())
         cfg.pop("extends")
         opts = dict(base)
@@ -229,12 +259,24 @@ The image runs on any container host; this is how to run it on [Railway](https:/
 
     ox = jsonc((LINT_PKG / "oxlint.json").read_text())
     ox.pop("$schema", None)
-    ox["plugins"] = ["eslint", "typescript", "unicorn", "import", "oxc", "promise", "node"]
+    ox["plugins"] = [
+        "eslint",
+        "typescript",
+        "unicorn",
+        "import",
+        "oxc",
+        "promise",
+        "node",
+    ]
     ox["rules"] = {
-        k: v for k, v in ox["rules"].items() if not k.startswith(("react/", "jsx-a11y/"))
+        k: v
+        for k, v in ox["rules"].items()
+        if not k.startswith(("react/", "jsx-a11y/"))
     }
     ox["rules"]["import/no-unassigned-import"] = ["error", {"allow": ["**/*.css"]}]
-    ox["ignorePatterns"] = [p for p in ox["ignorePatterns"] if "railway" not in p and "sst" not in p]
+    ox["ignorePatterns"] = [
+        p for p in ox["ignorePatterns"] if "railway" not in p and "sst" not in p
+    ]
     (out / ".oxlintrc.json").write_text(json.dumps(ox, indent=2) + "\n")
     fmt = json.loads((LINT_PKG / "oxfmt.json").read_text())
     fmt.pop("$schema", None)
@@ -242,7 +284,9 @@ The image runs on any container host; this is how to run it on [Railway](https:/
     fmt["ignorePatterns"] += ["package-lock.json", "docs/**", "deploy/**"]
     (out / ".oxfmtrc.json").write_text(json.dumps(fmt, indent=2) + "\n")
 
-    # ---- CI
+
+def write_ci(out: Path) -> None:
+    """Write the open-source CI workflow."""
     ci_head = """name: CI
 on:
   pull_request:
@@ -270,13 +314,16 @@ jobs:
     docker_jobs = web[web.index("  build:") :].replace("  build:", "  image:", 1)
     (out / ".github/workflows/ci.yml").write_text(ci_head + docker_jobs)
 
-    # ---- the package lock is regenerated against the new package.json
-    sh("npm", "install", "--package-lock-only", "--no-audit", "--no-fund", cwd=out)
 
-    # ---- scrub check
+def scrub(out: Path) -> list[tuple[Path, int, str]]:
+    """Find private terms in the exported tree."""
     hits = []
     for f in sorted(out.rglob("*")):
-        if not f.is_file() or f.suffix in {".png", ".pdf", ".woff2"} or "node_modules" in f.parts:
+        if (
+            not f.is_file()
+            or f.suffix in {".png", ".pdf", ".woff2"}
+            or "node_modules" in f.parts
+        ):
             continue
         if f.name == "package-lock.json":
             continue
@@ -286,19 +333,50 @@ jobs:
             continue
         for n, line in enumerate(text.splitlines(), 1):
             low = line.lower()
-            for term in SCRUB:
-                if term in low:
-                    hits.append((f.relative_to(out), n, term))
-            if any(p in low for p in SCRUB_PERSON) and not ALLOW_LINE.match(line.strip()):
+            hits.extend((f.relative_to(out), n, term) for term in SCRUB if term in low)
+            if any(p in low for p in SCRUB_PERSON) and not ALLOW_LINE.match(
+                line.strip()
+            ):
                 hits.append((f.relative_to(out), n, "person"))
+    return hits
+
+
+def main(out: Path) -> None:
+    """Build the tree into out and fail on any scrub hit."""
+    if out.exists():
+        shutil.rmtree(out)
+    out.mkdir(parents=True)
+    git = shutil.which("git") or "git"
+    tar = subprocess.run(
+        [git, "archive", "HEAD"], cwd=REPO, check=True, capture_output=True
+    ).stdout
+    subprocess.run(
+        [shutil.which("tar") or "tar", "-x", "-C", str(out)], input=tar, check=True
+    )
+    rename_project(out)
+    drop_private_files(out)
+    deploy_tailscale(out)
+    deploy_railway(out)
+    vendor_design_system(out)
+    inline_tooling(out)
+    write_ci(out)
+    sh(
+        shutil.which("npm") or "npm",
+        "install",
+        "--package-lock-only",
+        "--no-audit",
+        "--no-fund",
+        cwd=out,
+    )
+    hits = scrub(out)
     for h in hits:
-        print("SCRUB HIT", *h)
+        sys.stdout.write(f"SCRUB HIT {h[0]} {h[1]} {h[2]}\n")
     if hits:
         sys.exit(1)
-    print("exported", out)
+    sys.stdout.write(f"exported {out}\n")
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
+    if len(sys.argv) != ARGC:
         sys.exit(__doc__)
     main(Path(sys.argv[1]))
