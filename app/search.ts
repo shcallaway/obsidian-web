@@ -33,7 +33,7 @@ interface Doc {
 }
 
 /** Markdown to plain words: frontmatter, code fences, link and embed syntax, emphasis marks removed. */
-export function plainText(src: string): string {
+function plainText(src: string): string {
   let s = src.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "");
   s = s.replace(/```[^\n]*\n([\s\S]*?)```/g, " $1 ");
   s = s.replace(/%%[\s\S]*?%%/g, " ");
@@ -199,7 +199,7 @@ export class SearchIndex {
 }
 
 /** About 280 characters around the first place a matched term appears; the start of the note if none. */
-export function snippetFor(text: string, terms: string[]): string {
+function snippetFor(text: string, terms: string[]): string {
   if (text === "") return "";
   const lower = text.toLowerCase();
   let at = -1;
