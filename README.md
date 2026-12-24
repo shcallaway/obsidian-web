@@ -1,36 +1,100 @@
-# obsidian-web
+# Vault Viewer
 
-Read-only web viewer for my personal Obsidian vault ("Main"), reachable only on my tailnet at
-`https://obsidian.${TS_TAILNET_SUFFIX}` (today `obsidian.siamese-chromatic.ts.net`), served by the `obsidian` tailnet
-sidecar node itself with its own ts.net certificate. Spec: Obsidian `PRDs/Vault Viewer App`. Ops reference: skill
-`self-hosted-mcp-servers` → `references/obsidian-web.md`.
+A small, read-only web viewer for an [Obsidian](https://obsidian.md) vault. Point it at a folder of
+Markdown notes, or at an Obsidian Sync vault, and read your notes in a browser: wikilinks, backlinks,
+callouts, embeds, tags, folders, live updates and fast full-text search. One Node process, no build step,
+no database.
 
+It is for reading your own vault from another device on a network you control. It has **no login**: read
+[SECURITY.md](SECURITY.md) before you expose it.
+
+| A note | Search (typo-tolerant) | Dark theme |
+| --- | --- | --- |
+| ![A note with callouts, a table of contents and backlinks](docs/screenshots/note.png) | ![The search palette finding a note from a misspelled word](docs/screenshots/search.png) | ![The home page in dark mode](docs/screenshots/home-dark.png) |
+
+The screenshots show the bundled demo vault (`fixtures/demo-vault`, made-up notes).
+
+## Quick start
+
+**Docker, the bundled demo vault:**
+
+```sh
+docker compose up --build
+# open http://127.0.0.1:8080
 ```
-Obsidian Sync (E2EE) -- ob sync --continuous (mirror-remote, download only) --> /data/vault
-  app/server.ts (Node, no build step) reads the vault directly, keeps an in-memory index
-  (links, backlinks, tags, folders, aliases) and re-indexes a note ~1 s after its file changes
-  :8080  ->  tailnet sidecar (separate Railway service, node `obsidian`)  ->  https://obsidian.${TS_TAILNET_SUFFIX}
+
+**Docker, your own folder** (mounted read-only; files must be readable by uid 1000):
+
+```sh
+VAULT_PATH=~/Notes docker compose up --build
 ```
 
-- `app/`: the viewer (Hono). `vault.ts` index and watcher, `markdown.ts` Obsidian-flavoured rendering (callouts, embeds,
-  wikilinks, aliases, math, mermaid), `pages.ts` page shells, `cortex.ts` passage search through vault-cortex,
-  `static/` the ⌘K palette, live-update client and theme toggle, `styles/` the `@shcallaway/gui` tokens
-  (`npm run sync-gui` refreshes `styles/gui.css` from gui main) plus the reading prose variant.
-- `Dockerfile`: Node 22, `obsidian-headless` and the app's libraries pinned by `package-lock.json`. s6-overlay supervises
-  `setup`, `sync` and `vault-app`.
-- Env on the `web` service: `TS_TAILNET_SUFFIX` (the Dockerfile defaults it), `VAULT_CORTEX_URL` and `VAULT_CORTEX_TOKEN`
-  (a Railway reference to vault-cortex's access token; passage search, optional: without them search is titles only).
-- `scripts/sync-run.sh`: the sync wrapper. `server/setup.mjs`: one-time Obsidian sign-in page at `/setup` (it removes
-  itself once linked). `scripts/smoke.mjs`: synthetic-vault feature, live-edit and delete check (`npm run build`).
-- Endpoints: `/status.json` (sync and index freshness, note and unresolved-link counts), `/broken-links.json`,
-  `/health`, `/livez`.
-- The viewer shows every note and attachment in the vault. Only Obsidian's own `.obsidian/` and `.trash/` are left out, and
-  no folder is excluded from sync (`SYNC_EXCLUDED_FOLDERS` stays empty; all attachment types are synced).
-- Logs are one JSON line per event (`index_ready`, `vault_change`, `search_passages`, `stats`, `slow_request`), counts and
-  timings only, never note paths or text. Railway shows them under `attributes`, not `message`.
+**Docker, Obsidian Sync** (downloads a copy of your vault; it never writes to it):
 
-No unit tests (house rule): verify with `npm run typecheck`, `npm run lint`, `npm run build` (synthetic fixtures in
-`fixtures/demo-vault`, made up) and the live checks in the ops reference. Vault contents never go in this repo.
+```sh
+cp .env.example .env     # set VAULT_NAME and VAULT_PASSWORD (the vault's encryption password)
+docker compose -f docker-compose.yml -f docker-compose.sync.yml up --build
+# open http://127.0.0.1:8080/setup once and sign in to Obsidian
+# (or set OBSIDIAN_EMAIL and OBSIDIAN_PASSWORD in .env for an account without 2FA)
+```
 
-The previous Quartz-based build (patch set, build loop, Pagefind, nginx) was removed when the viewer took over; see git
-history before the switch-over PR to restore it.
+**Without Docker** (Node 22.18 or newer):
+
+```sh
+npm ci
+VAULT_DIR=~/Notes DATA_DIR=/tmp/vault-viewer APP_PORT=8082 \
+  node --experimental-strip-types --disable-warning=ExperimentalWarning app/server.ts
+```
+
+## Configuration
+
+Everything is an environment variable; [`.env.example`](.env.example) documents each one. The ones you
+will want:
+
+| Variable | Default | What it does |
+| --- | --- | --- |
+| `VAULT_SOURCE` | `folder` | `folder` serves `VAULT_DIR` as it is; `sync` mirrors an Obsidian Sync vault into it |
+| `VAULT_DIR` | `/data/vault` | The folder of notes |
+| `SITE_TITLE` | `Vault` | Name in the sidebar and page titles |
+| `HIDDEN_FOLDERS` | empty | Comma-separated folders to leave out completely (not served, not searchable) |
+| `TZ` | `UTC` | Time zone for dates |
+| `APP_PORT` | `8080` | Port to listen on |
+| `VAULT_CORTEX_URL`, `VAULT_CORTEX_TOKEN` | empty | Optional: answer search with a vault-cortex MCP server instead of the built-in index |
+
+## How it works
+
+The server reads the vault, keeps an in-memory index (links, backlinks, tags, folders, aliases) and a
+full-text index ([MiniSearch](https://github.com/lucaong/minisearch)), and re-reads a note about a second
+after its file changes. Pages are rendered on request as plain HTML; open pages reload themselves when
+the vault changes.
+
+- **Search:** built in. Typo tolerance, prefix matching, snippets, and filters in the ⌘K palette:
+  `#tag`, `/folder`, `type:x`, `edited:7d`. The same search is at `/search?q=`.
+- **Endpoints:** `/status.json` (index and sync freshness, note counts), `/broken-links.json`, `/health`, `/livez`.
+- **Logs:** one JSON line per event, with counts and timings only, never note paths or text.
+
+## Obsidian syntax
+
+Supported: wikilinks with headings, block ids and aliases (`[[Note#Heading|label]]`, `[[Note#^id]]`);
+embeds of notes, headings, blocks, images, audio, video and PDFs (`![[...]]`, with sizes); callouts
+including foldable ones; inline `#tags` and nested tags; frontmatter (`aliases`, `tags`, `type`, dates and
+other properties); `==highlights==`; `%%comments%%`; footnotes; GitHub-flavoured tables and task lists;
+syntax-highlighted code; Mermaid diagrams; backlinks and an outline per page. Raw HTML is sanitised.
+
+## Limits
+
+- Read-only, single vault, no login, no editing, no comments.
+- Not supported: plugins and their syntax (Dataview, Tasks queries, Templater), Canvas and Excalidraw files,
+  LaTeX math, the graph view.
+- The whole vault is held in memory as an index: fine for tens of thousands of notes, not for millions.
+- Obsidian Sync mode depends on Obsidian's own `obsidian-headless` client, which is Obsidian's software and
+  subject to its terms (see [NOTICE](NOTICE)).
+
+## Hosting
+
+The image runs anywhere Docker does (amd64 and arm64). [`deploy/`](deploy/) has optional examples for
+Railway and for putting the viewer on a private Tailscale network, which is the setup it was built for.
+
+## License
+
+[MIT](LICENSE). Third-party notices, including Quartz (MIT), are in [NOTICE](NOTICE).

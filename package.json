@@ -1,8 +1,9 @@
 {
-  "name": "obsidian-web",
+  "name": "vault-viewer",
   "version": "0.1.0",
   "private": true,
-  "description": "Read-only web viewer for my personal Obsidian vault, served only on the tailnet.",
+  "description": "Read-only web viewer for an Obsidian vault: wikilinks, backlinks, callouts, live updates and built-in search.",
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit",
@@ -42,5 +43,8 @@
     "@types/mdast": "^4.0.4",
     "@types/node": "^22.10.0",
     "typescript": "7.1.2"
+  },
+  "engines": {
+    "node": ">=22.18"
   }
 }
