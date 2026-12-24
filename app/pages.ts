@@ -4,6 +4,7 @@ import { join } from "node:path";
 // Page templates: server-rendered HTML strings (every dynamic value goes through esc()).
 import { slugTag } from "@quartz-community/utils";
 
+import { obsidianVaultName, siteTitle, timeZone } from "./config.ts";
 import { firstNonEmpty, lookupAll, orDefault } from "./guards.ts";
 import { esc, renderCached } from "./markdown.ts";
 import type { Rendered } from "./markdown.ts";
@@ -12,17 +13,18 @@ import { splitFrontmatter, urlOf } from "./vault-parse.ts";
 import type { Note } from "./vault-parse.ts";
 import type { FolderNode, Vault } from "./vault.ts";
 
-const VAULT_NAME = () => orDefault(process.env.VAULT_NAME, "Main");
+const VAULT_NAME = siteTitle;
 const dateFmt = new Intl.DateTimeFormat("en-US", {
-  timeZone: "America/Los_Angeles",
+  timeZone: timeZone(),
   month: "short",
   day: "numeric",
   year: "numeric",
 });
 const timeFmt = new Intl.DateTimeFormat("en-US", {
-  timeZone: "America/Los_Angeles",
+  timeZone: timeZone(),
   hour: "numeric",
   minute: "2-digit",
+  timeZoneName: "short",
 });
 const fmtDate = (ms: number) => dateFmt.format(ms);
 const timeEl = (ms: number) =>
@@ -179,7 +181,7 @@ function folderCrumbs(folderPath: string, last?: string): string {
 }
 
 const obsidianUrl = (path: string) =>
-  `obsidian://open?vault=${encodeURIComponent(VAULT_NAME())}&file=${encodeURIComponent(path.replace(/\.md$/, ""))}`;
+  `obsidian://open?vault=${encodeURIComponent(obsidianVaultName())}&file=${encodeURIComponent(path.replace(/\.md$/, ""))}`;
 
 const HIDDEN_PROPS = new Set([
   "tags",
@@ -473,7 +475,7 @@ export function notFoundPage(
   const similar = v.similar(name);
   const synced =
     lastSyncAt !== null && lastSyncAt !== 0
-      ? `Last synced ${timeFmt.format(lastSyncAt * 1000)} PT.`
+      ? `Last synced ${timeFmt.format(lastSyncAt * 1000)}.`
       : "The vault has not synced yet.";
   const list =
     similar.length > 0

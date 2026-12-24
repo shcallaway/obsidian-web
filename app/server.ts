@@ -14,6 +14,7 @@ import { except } from "hono/combine";
 import { compress } from "hono/compress";
 import { streamSSE } from "hono/streaming";
 
+import { vaultSource } from "./config.ts";
 import { cortexConfigured } from "./cortex.ts";
 import { pageResponse, serveAsset, setupProxy } from "./http.ts";
 import { errorMessage, log, nowIso } from "./log.ts";
@@ -90,6 +91,8 @@ const readLastSync = (): number | null => {
 };
 
 function state(): string {
+  if (vaultSource() === "folder")
+    return vault.ready && vault.notes.size > 0 ? "serving" : "reading-folder";
   if (!existsSync(join(STATE_DIR, "configured"))) return "awaiting-setup";
   if (readLastSync() === null && !vault.ready) return "waiting-for-first-sync";
   if (!vault.ready || vault.notes.size === 0) return "waiting-for-first-sync";
@@ -363,8 +366,10 @@ app.get("/search", async (c) => {
 });
 
 // ---- one-time Obsidian sign-in lives in the setup process on SETUP_PORT ----
-app.all("/setup/*", (c) => setupProxy(c, SETUP_PORT));
-app.all("/setup", (c) => setupProxy(c, SETUP_PORT));
+if (vaultSource() === "sync") {
+  app.all("/setup/*", (c) => setupProxy(c, SETUP_PORT));
+  app.all("/setup", (c) => setupProxy(c, SETUP_PORT));
+}
 
 app.get("/tags", (c) =>
   vault.ready

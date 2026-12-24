@@ -179,8 +179,8 @@ try {
   );
   check(
     "no folder is hidden",
-    (await get("/about-me/private")).status === 200 &&
-      (await get("/scratch/draft")).status === 200,
+    (await get("/personal/private")).status === 200 &&
+      (await get("/drafts/draft")).status === 200,
   );
   const miss = await get("/projects/home-lab/nas-setupp");
   const missText = await miss.text();
