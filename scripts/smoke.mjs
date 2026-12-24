@@ -193,6 +193,48 @@ try {
     (await getJson("/_/titles.json", z.object({ items: z.array(z.unknown()) })))
       .items.length === 13,
   );
+  const SearchOut = z.object({
+    results: z.array(
+      z.object({ title: z.string(), path: z.string(), snippet: z.string() }),
+    ),
+  });
+  /**
+   * @param {string} q
+   * @param {string} [extra]
+   */
+  const find = (q, extra = "") =>
+    getJson(`/_/search?q=${encodeURIComponent(q)}${extra}`, SearchOut);
+  // The built-in index fills in right after the vault is read.
+  let hit = await find("snapshots");
+  for (let i = 0; i < 40 && hit.results.length === 0; i++) {
+    await sleep(250);
+    hit = await find("snapshots");
+  }
+  check(
+    "built-in search finds text inside a note, with a snippet",
+    hit.results.some(
+      (r) =>
+        r.path.endsWith("Home lab backup plan.md") &&
+        r.snippet.toLowerCase().includes("snapshots"),
+    ),
+  );
+  check(
+    "search tolerates a typo",
+    (await find("snapshotz")).results.some((r) =>
+      r.path.endsWith("Home lab backup plan.md"),
+    ),
+  );
+  check(
+    "search filters by folder and by tag",
+    (await find("snapshots", "&folder=Reference")).results.length === 0 &&
+      (await find("snapshots", "&folder=Projects")).results.length > 0 &&
+      (await find("snapshots", "&tag=homelab")).results.length > 0 &&
+      (await find("snapshots", "&tag=nonexistent")).results.length === 0,
+  );
+  check(
+    "status reports the built-in engine",
+    (await text("/status.json")).includes('"engine":"builtin"'),
+  );
   const sec = (await get(plan)).headers;
   check(
     "security headers",
@@ -246,6 +288,22 @@ try {
   );
   check("change event pushed to the page", events.includes("event: change"));
   check(
+    "new note is searchable within 3s",
+    await (async () => {
+      const ts = Date.now();
+      while (Date.now() - ts < 3000) {
+        if (
+          (await find("links to first version")).results.some(
+            (r) => r.path === "Hermes/Smoke note.md",
+          )
+        )
+          return true;
+        await sleep(100);
+      }
+      return false;
+    })(),
+  );
+  check(
     "new note adds a backlink",
     (await text("/projects/home-lab/nas-setup")).includes("Smoke note"),
   );
@@ -279,6 +337,10 @@ try {
     await sleep(100);
   }
   check("delete visible within 3s", gone !== null && gone < 3000, `${gone} ms`);
+  check(
+    "deleted note leaves the search index",
+    (await find("second version")).results.length === 0,
+  );
   reader.cancel().catch(() => undefined);
   check(
     "logs hold no note titles",
