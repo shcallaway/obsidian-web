@@ -367,6 +367,9 @@ if (
       );
     })
     .catch((/** @type {unknown} */ e) => {
-      console.error("auto link error:", e instanceof Error ? e.message : String(e));
+      console.error(
+        "auto link error:",
+        e instanceof Error ? e.message : String(e),
+      );
     });
 }
