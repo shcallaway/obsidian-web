@@ -23,3 +23,8 @@ execFileSync(
   [new URL("smoke.mjs", import.meta.url).pathname],
   { stdio: "inherit" },
 );
+execFileSync(
+  process.execPath,
+  [new URL("smoke-config.mjs", import.meta.url).pathname],
+  { stdio: "inherit" },
+);

@@ -13,6 +13,7 @@ import {
 import type { Dirent, FSWatcher, Stats } from "node:fs";
 import { dirname, join, posix } from "node:path";
 
+import { isHiddenPath } from "./config.ts";
 import { isRecord } from "./guards.ts";
 import { extOf } from "./obsidian.ts";
 import {
@@ -120,7 +121,7 @@ export class Vault {
     }
   }
 
-  /** Lists files on disk (path, mtime, size). Only dot-folders (.obsidian, .trash) are skipped. */
+  /** Lists files on disk (path, mtime, size). Dot-folders (.obsidian, .trash) and HIDDEN_FOLDERS are skipped. */
   private listFiles(): Map<string, { m: number; s: number }> {
     const out = new Map<string, { m: number; s: number }>();
     const walk = (rel: string) => {
@@ -133,6 +134,7 @@ export class Vault {
       for (const e of entries) {
         if (e.name.startsWith(".")) continue;
         const p = rel ? `${rel}/${e.name}` : e.name;
+        if (isHiddenPath(p)) continue;
         if (e.isDirectory()) {
           walk(p);
         } else if (e.isFile() || e.isSymbolicLink()) {
@@ -214,6 +216,7 @@ export class Vault {
     let changed = 0;
     for (const path of paths) {
       if (path.split("/").some((seg) => seg.startsWith("."))) continue;
+      if (isHiddenPath(path)) continue;
       let st: Stats | null = null;
       try {
         st = statSync(join(this.root, path));
