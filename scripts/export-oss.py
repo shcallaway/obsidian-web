@@ -206,8 +206,8 @@ The image runs on any container host; this is how to run it on [Railway](https:/
     pkg["devDependencies"] = dict(sorted(pkg["devDependencies"].items()))
     pkg["scripts"] = {
         "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.web.json",
-        "lint": "oxfmt --check && oxlint --deny-warnings && npm run typecheck && knip",
-        "format": "oxfmt --write && oxlint --fix",
+        "lint": "oxfmt --check app scripts server && oxlint --deny-warnings app scripts server && npm run typecheck && knip",
+        "format": "oxfmt --write app scripts server && oxlint --fix app scripts server",
         "build": "npm run lint && node scripts/check-build.mjs",
         "dev": pkg["scripts"]["dev"],
         "check": "npm run lint",
