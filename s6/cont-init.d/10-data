@@ -1,7 +1,10 @@
 #!/command/with-contenv bash
-# Volume `web-data` mounts at /data root-owned: hand it to the unprivileged service user.
+# Prepare /data for the unprivileged service user. In folder mode the vault is served as it is (often a
+# read-only bind mount of the user's own folder), so it is never touched; only the viewer's state is.
 set -eu
-# /data/site, /data/work, /data/status and the parity reference held the retired Quartz build; they are derived data.
-rm -rf /data/site /data/work /data/status /data/state/quartz-reference
-mkdir -p /data/vault /data/state /data/config
-chown -R node:node /data
+mkdir -p /data/state /data/config
+chown -R node:node /data/state /data/config
+if [ "${VAULT_SOURCE:-folder}" = sync ]; then
+  mkdir -p /data/vault
+  chown -R node:node /data/vault
+fi

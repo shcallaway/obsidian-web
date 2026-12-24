@@ -2,3 +2,7 @@
 node_modules
 docs
 *.md
+.env
+.github
+deploy
+docker-compose*.yml
