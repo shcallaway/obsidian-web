@@ -77,6 +77,7 @@ def drop_private_files(out: Path) -> None:
     """Remove files only the private deployment needs."""
     for rel in [
         "railway-standard.json",
+        "ruff.toml",
         "lint-budget.json",
         ".oxlintrc.json",
         "scripts/sync-gui.mjs",
