@@ -31,7 +31,7 @@ import {
   errorPage,
 } from "./pages.ts";
 import type { SearchRow } from "./pages.ts";
-import { runPassages } from "./passages.ts";
+import { builtinSearch, runPassages } from "./passages.ts";
 import { hashPath, urlOf } from "./vault-parse.ts";
 import { Vault } from "./vault.ts";
 import type { FolderNode } from "./vault.ts";
@@ -213,7 +213,11 @@ app.get("/status.json", (c) => {
       ready: vault.ready,
     },
     links: { unresolved: vault.unresolved.length },
-    search: { passages: cortexConfigured() ? "configured" : "off" },
+    search: {
+      engine: cortexConfigured() ? "vault-cortex" : "builtin",
+      passages: cortexConfigured() ? "configured" : "off",
+      builtin: { ready: builtinSearch.ready, docs: builtinSearch.size },
+    },
     uptimeSeconds: Math.round((Date.now() - STARTED_AT) / 1000),
     lastError,
   });
@@ -473,8 +477,12 @@ async function main() {
     parseErrors: vault.parseErrors,
     unresolved: vault.unresolved.length,
   });
+  builtinSearch.sync(vault).catch(() => undefined);
   watchMode = vault.startWatching();
   log("info", watchMode === "watching" ? "watch_ready" : "watch_unavailable");
+  vault.onChange(() => {
+    builtinSearch.sync(vault).catch(() => undefined);
+  });
   vault.onChange((e) => {
     log("info", "vault_change", {
       changed: e.changed,

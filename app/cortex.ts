@@ -1,8 +1,11 @@
-// Passage and meaning search through vault-cortex's `vault_search` (MCP over Railway's private
-// network). The token comes from a Railway variable reference and is used for this one call only:
+// Optional search adapter: passage and meaning search through vault-cortex's `vault_search` (MCP).
+// Turned on by VAULT_CORTEX_URL and VAULT_CORTEX_TOKEN; without them the built-in index (search.ts)
+// answers. The adapter was written for an MCP server on a private network. The token comes from a Railway variable reference and is used for this one call only:
 // it never reaches a page, a log line or an error message.
 
 import { z } from "zod";
+
+import type { SearchFilters } from "./search.ts";
 
 interface Passage {
   path: string;
@@ -12,12 +15,6 @@ interface Passage {
   tags: string[];
   type: string | null;
   modified?: string;
-}
-export interface SearchFilters {
-  folder?: string;
-  tags?: string[];
-  type?: string;
-  modifiedAfter?: string;
 }
 interface PassageResult {
   results: Passage[];
